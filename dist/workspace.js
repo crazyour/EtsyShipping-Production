@@ -2,19 +2,18 @@ import {
   WorkspaceStore,
   catalogs,
   ORDER_STATES,
+  ORDER_CURRENCIES,
   TASK_STATES,
   csvEncode,
   csvParse,
   now,
   uid,
 } from "./workspace-store.js";
-import { ORDER_CSV_COLUMNS, ORDER_TEMPLATE_FILENAME, ORDER_TEMPLATE_EXAMPLE } from "./order-template.js";
-import { EtsyCloudUI } from "./etsy-cloud-ui.js";
-import { openServerSetup } from "./server-setup-ui.js";
+import { PdfImportUI, orderItems } from "./pdf-import.js";
 
 export const pages = {
   dashboard: "经营看板",
-  upload: "订单助手",
+  upload: "上传 PDF",
   orders: "我的订单",
   shipping: "待选择物流",
   warehouse: "仓库与打印",
@@ -22,7 +21,6 @@ export const pages = {
   tracking: "物流状态",
   master: "业务设置",
   settings: "连接与安全",
-  etsyCloud: "Etsy 订单同步",
 };
 const esc = (v) =>
   String(v ?? "").replace(
@@ -81,13 +79,11 @@ function download(name, content, type = "text/plain;charset=utf-8") {
 }
 
 export class WorkspaceUI {
-  constructor({ root, actor, toast, request, meta, mode = "demo", apiAdmin = false, apiAdminNotice = "", serverConfigAdmin = false, serverConfig = null }) {
+  constructor({ root, actor, toast, request, meta, mode = "demo", apiAdmin = false, apiAdminNotice = "" }) {
     this.apiAdmin = apiAdmin;
     this.apiAdminNotice = apiAdminNotice;
-    this.serverConfigAdmin = serverConfigAdmin;
-    this.serverConfig = serverConfig;
-    this.etsyConfigs = [];
-    this.cloud = new EtsyCloudUI(this);
+    this.pdf = new PdfImportUI(this);
+    this.imageUrls = [];
     this.root = root;
     this.actor = actor;
     this.toast = toast;
@@ -104,8 +100,6 @@ export class WorkspaceUI {
     this.countryFilter = "";
     this.pageNumber = 1;
     this.selected = new Set();
-    this.attachments = [];
-    this.attachmentUrls = [];
     this.clickHandler = (e) => {
       const control = e.target.closest("[data-action]");
       if (control)
@@ -136,6 +130,7 @@ export class WorkspaceUI {
     });
     this.dialog.addEventListener("close", () => {
       if (this.dialog.open) return;
+      this.releaseImages(this.dialog);
       this.dialog.replaceChildren();
       this.modalCleanup?.();
       this.modalCleanup = null;
@@ -144,8 +139,8 @@ export class WorkspaceUI {
     this.dropHandler = (e) => {
       if (this.page !== "upload" || !e.dataTransfer?.files.length) return;
       e.preventDefault();
-      this.addFiles([...e.dataTransfer.files]).catch((err) =>
-        this.toast(err.message),
+      this.pdf.addFiles([...e.dataTransfer.files]).catch((err) =>
+        { this.pdf.error = err.message; this.render(); },
       );
     };
     this.root.addEventListener("dragover", (e) => {
@@ -155,7 +150,8 @@ export class WorkspaceUI {
   }
   destroy() {
     this.root.removeEventListener("click", this.clickHandler);
-    this.attachmentUrls.forEach(URL.revokeObjectURL);
+    this.imageUrls.forEach(URL.revokeObjectURL);
+    this.pdf.reset();
   }
   get data() {
     return this.store.data;
@@ -172,7 +168,7 @@ export class WorkspaceUI {
   matches(row) {
     return (
       !this.query ||
-      Object.values(row).some((v) =>
+      [...Object.values(row), ...(row.items || []).flatMap((item) => Object.values(item))].some((v) =>
         String(v ?? "")
           .toLowerCase()
           .includes(this.query.toLowerCase()),
@@ -180,7 +176,6 @@ export class WorkspaceUI {
     );
   }
   navigate(page) {
-    if (this.page === "etsyCloud" && page !== "etsyCloud") this.cloud.stop = true;
     this.page = page;
     this.query = "";
     this.filter = "";
@@ -202,9 +197,10 @@ export class WorkspaceUI {
       tracking: () => this.tracking(),
       master: () => this.catalogPage(),
       settings: () => this.settings(),
-      etsyCloud: () => this.cloud.render(),
     };
+    this.releaseImages(this.root);
     this.root.innerHTML = (renderers[this.page] || renderers.dashboard)();
+    this.hydrateImages(this.root);
     document.querySelectorAll("[data-page]").forEach((b) => {
       b.classList.toggle("active", b.dataset.page === this.page);
       if (b.dataset.page === this.page) b.setAttribute("aria-current", "page");
@@ -213,13 +209,13 @@ export class WorkspaceUI {
     document.querySelector("#workspaceTitle").textContent =
       pages[this.page] || "工作台";
     document.querySelector("#recordStatus").textContent =
-      this.page === "etsyCloud" ? `${this.cloud.total} 笔云端订单 · 不计入浏览器演练订单`
-        : `${this.data.orders.filter((o) => !o.archived).length} 笔订单 · 最近保存 ${date(this.data.audit[0]?.at)}`;
+      `${this.data.orders.filter((o) => !o.archived).length} 笔订单 · 最近保存 ${date(this.data.audit[0]?.at)}`;
   }
   dialogForm(title, body, onSubmit, submit = "保存", wide = false) {
     this.lastFocus = document.activeElement;
     if (this.dialog.open) {
       this.dialog.close();
+      this.releaseImages(this.dialog);
       this.dialog.replaceChildren();
     }
     // close events are queued; open the next dialog after the old one has cleared.
@@ -306,7 +302,7 @@ export class WorkspaceUI {
       )}${this.panel(
         "操作流程",
         `<ol class="workflow-list">${[
-          ["上传订单资料", "订单截图与产品图分别管理", "upload"],
+          ["上传订单 PDF", "自动提取，逐笔核对后保存", "upload"],
           ["复核订单 / 绑定 SKU", "核对地址、规格、金额及申报信息", "orders"],
           ["选择物流 / 仓库履约", "制单、拣货、称重、打印与交运", "shipping"],
           ["Etsy 人工回填", "复制追踪资料，人工确认回填", "returns"],
@@ -349,6 +345,16 @@ export class WorkspaceUI {
       ),
     );
   }
+  orderCards(rows) {
+    if (!rows.length) return empty("暂无符合条件的订单", "上传 PDF 并核对保存后，订单会显示在这里。");
+    return `<div class="order-cards">${rows.map((o) => {
+      const items = orderItems(o), first = items[0];
+      return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label>${tag(o.status)}</header>
+        <div class="order-card-body">${first.imageFileId ? `<img class="product-thumb" data-image-file="${esc(first.imageFileId)}" alt="${esc(first.title)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
+        <div class="order-card-items">${items.map((item) => `<p><span>${esc(item.platformSku || item.sku || item.title)}</span><strong>× ${item.quantity}</strong></p>`).join("")}</div>
+        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small>${btn("查看 / 复核", "order", o.id)}</footer></article>`;
+    }).join("")}</div>`;
+  }
   orders() {
     const rows = this.data.orders.filter(
       (o) =>
@@ -365,17 +371,17 @@ export class WorkspaceUI {
       this.heading(
         "我的订单",
         "双击订单查看收件资料、商品、原始资料和处理记录。",
-        btn("Etsy 订单同步", "cloud-open") + btn("上传 / 新建订单", "goto", "upload") +
+        btn("上传 PDF", "goto", "upload", true) +
           btn("导出订单", "export-orders") +
-          btn("手工新建订单", "new-order", "", true),
+          btn("手工新建订单", "new-order"),
       ) +
       this.panel(
         "订单列表",
         this.toolbar(
-          `<label>订单状态<select id="statusFilter">${options(["", ...ORDER_STATES], this.filter)}</select></label><label>店铺<select id="storeFilter">${options([["", "全部店铺"], ...this.data.stores.map((s) => s.name)], this.storeFilter)}</select></label><label>国家<input id="countryFilter" value="${esc(this.countryFilter)}" placeholder="US / GB" maxlength="2"></label>`,
+          `<label>订单状态<select id="statusFilter">${options(["", ...ORDER_STATES], this.filter)}</select></label><label>店铺<select id="storeFilter">${options([["", "全部店铺"], ...new Set([...this.data.stores.map((s) => s.name), ...this.data.orders.map((o) => o.store)])], this.storeFilter)}</select></label><label>国家<input id="countryFilter" value="${esc(this.countryFilter)}" placeholder="US / GB" maxlength="2"></label>`,
         ) +
-          `<div class="selection-bar"><span id="selectionCount">已选 ${this.selected.size} 项</span>${btn("批量复核", "bulk-review")}${btn("导出选中", "export-selected")}<span class="muted">共 ${rows.length} 条记录</span></div>` +
-          this.orderTable(
+          `<div class="selection-bar"><label><input type="checkbox" id="selectAll" aria-label="选择本页订单"> 全选本页</label><span id="selectionCount">已选 ${this.selected.size} 项</span>${btn("批量复核", "bulk-review")}${btn("导出选中", "export-selected")}<span class="muted">共 ${rows.length} 条记录</span></div>` +
+          this.orderCards(
             rows.slice((this.pageNumber - 1) * 15, this.pageNumber * 15),
           ) +
           `<div class="pagination">${btn("上一页", "prev-page")}<span>第 ${this.pageNumber} / ${count} 页</span>${btn("下一页", "next-page", String(count))}</div>`,
@@ -391,82 +397,127 @@ export class WorkspaceUI {
       }),
       field("recipient", "收件人", "text", { required: true }),
       field("country", "国家代码", "text", { required: true }),
+      field("state", "州 / 省"),
       field("city", "城市", "text", { required: true }),
+      field("district", "区 / 县"),
       field("postal", "邮编", "text", { required: true }),
       field("address", "详细地址", "textarea", { required: true }),
+      field("address2", "地址补充"),
+      field("buyerName", "买家姓名"),
       field("phone", "联系电话"),
       field("email", "电子邮箱", "email"),
+      field("company", "公司"),
+      field("taxId", "税号"),
       field("product", "商品名称", "text", { required: true }),
       field("quantity", "数量", "number", { min: 1, required: true }),
       field("sku", "内部 SKU"),
       field("variation", "规格 / 定制内容"),
       field("amount", "订单金额", "number", { min: 0, required: true }),
       field("currency", "币种", "select", {
-        options: ["USD", "EUR", "GBP", "CNY", "JPY"],
+        options: [["", "请选择币种"], ...new Set(["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", ...ORDER_CURRENCIES])], required: true,
       }),
       field("weight", "预估重量(g)", "number", { min: 0 }),
       field("deadline", "最晚发货日", "date"),
       field("notes", "备注", "textarea"),
     ];
   }
-  orderForm(id, initial = {}) {
+  itemEditor(item, index, source = {}) {
+    const input = (key, label, type = "text", required = false) => `<div class="form-field"><label for="item-${key}-${index}">${label}</label><input id="item-${key}-${index}" data-item-field="${key}" type="${type}" value="${esc(item[key] ?? "")}" ${required ? "required" : ""} ${type === "number" ? `min="${key === "quantity" ? "1" : "0"}" step="${key === "quantity" ? "1" : "any"}"` : 'maxlength="2000"'}></div>`;
+    return `<fieldset class="order-item-editor"><legend>商品明细</legend>
+      <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（保留原文）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${input("variation", "规格 / 定制")}${input("sku", "内部 SKU（可稍后绑定）")}
+      <div class="form-field"><label for="item-image-${index}">商品图片</label><select id="item-image-${index}" data-item-field="imageFileId">${options([["", "暂无图片"], ...(source.imageChoices || []).map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></div>
+      <div class="item-editor-preview">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : ""}<button type="button" class="action-button" data-remove-item>移除此商品</button></div></div>
+      <input type="hidden" data-item-field="sourcePage" value="${esc(item.sourcePage || "")}"></fieldset>`;
+  }
+  orderForm(id, initial = {}, afterSave = null) {
     const row = this.data.orders.find((o) => o.id === id);
-    this.dialogForm(
-      row ? "编辑订单" : "手工新建订单",
-      `<p class="notice">保存到当前浏览器演练工作区。编辑后订单重新进入待复核。</p>${fields(this.orderFields(), row || { quantity: 1, amount: 0, currency: "USD", country: "US", ...initial })}`,
-      (v) => {
-        const saved = this.store.saveOrder(
-          {
-            ...v,
-            attachments:
-              row?.attachments ||
-              this.attachments.map((a) => ({
-                id: a.id,
-                name: a.name,
-                kind: a.kind,
-                size: a.size,
-              })),
-          },
-          id,
-        );
+    const values = row || { quantity: 1, amount: 0, currency: "USD", country: "US", ...initial };
+    const multi = Array.isArray(values.items);
+    const definitions = this.orderFields().filter((f) => !multi || !["product", "quantity", "sku", "variation"].includes(f.key));
+    const storeField = definitions.find((f) => f.key === "store");
+    if (values.sourceType === "pdf") Object.assign(storeField, { type: "text" });
+    const issues = values.source?.issues || [];
+    const source = values.source || {};
+    const moneyFields = [field("itemTotal", "商品原价合计", "number", { min: 0 }), field("discount", "折扣金额（正数）", "number", { min: 0 }), field("subtotal", "折后小计", "number", { min: 0 }), field("tax", "税费", "number", { min: 0 }), field("deliveryFee", "配送附加费", "number", { min: 0 }), field("shippingTotal", "买家支付运费", "number", { min: 0 }), field("orderedAt", "下单日期", "date")];
+    this.dialogForm(row ? "编辑订单" : multi ? "核对 PDF 订单" : "手工新建订单",
+      `<p class="notice">核对后保存到当前浏览器。保存后进入待复核，绑定商品 SKU 后可继续处理。</p>
+      ${issues.length ? `<div class="validation-summary" role="status"><strong>请对照原 PDF 检查</strong><ul>${issues.map((i) => `<li>${esc(i.message)}</li>`).join("")}</ul></div>` : ""}
+      ${fields(definitions, values)}
+      ${multi ? `<h3>商品明细</h3><div id="itemEditors">${values.items.map((item, index) => this.itemEditor(item, index, source)).join("")}</div><button type="button" class="action-button" id="addOrderItem">添加商品</button>
+        <details class="order-extra"><summary>金额明细与下单日期</summary>${fields(moneyFields, values)}</details>` : ""}
+      ${source.text ? `<details class="order-extra"><summary>查看 PDF 原文 · ${esc(source.name)}</summary><pre class="source-text">${esc(source.text)}</pre></details>` : ""}
+      ${multi ? '<label class="check-label"><input type="checkbox" name="sourceConfirmed" required>我已对照原 PDF 核对收件地址、每件商品、数量、图片和金额，并处理上述提示</label>' : ""}`,
+      (v, form) => {
+        let items;
+        if (multi) items = [...form.querySelectorAll(".order-item-editor")].map((editor) => Object.fromEntries(
+          [...editor.querySelectorAll("[data-item-field]")].map((input) => [input.dataset.itemField, input.value])));
+        const corrected = { ...values, ...v, ...(items ? { items } : {}),
+          attachments: values.attachments || [], ...(source.text ? { source: { ...source, confirmedAt: now(), confirmedBy: this.actor } } : {}) };
+        if (items && source.fileId) corrected.attachments = [
+          { id: source.fileId, name: source.name, kind: "订单 PDF" },
+          ...items.filter((i) => i.imageFileId).map((i) => ({ id: i.imageFileId, name: i.platformSku || i.title, kind: "商品图片" })),
+        ];
+        for (const f of moneyFields) if (f.type === "number" && f.key in corrected)
+          corrected[f.key] = corrected[f.key] === "" || corrected[f.key] == null ? null : Number(corrected[f.key]);
+        delete corrected.sourceConfirmed;
+        const saved = this.store.saveOrder(corrected, id);
         this.toast("订单已保存，等待复核");
         this.selection = saved;
-        this.attachments = [];
-      },
-      "保存订单",
-      true,
-    );
+        afterSave?.(saved);
+      }, "确认保存订单", true);
+    queueMicrotask(() => {
+      const form = this.dialog.querySelector("form");
+      let nextIndex = values.items?.length || 0;
+      form.querySelector("#addOrderItem")?.addEventListener("click", () => {
+        form.querySelector("#itemEditors").insertAdjacentHTML("beforeend", this.itemEditor({ quantity: 1 }, nextIndex++, source));
+      });
+      form.querySelector("#itemEditors")?.addEventListener("click", (event) => {
+        if (!event.target.closest("[data-remove-item]")) return;
+        if (form.querySelectorAll(".order-item-editor").length <= 1) { this.toast("至少保留一件商品。"); return; }
+        event.target.closest(".order-item-editor").remove();
+      });
+      form.querySelector("#itemEditors")?.addEventListener("change", (event) => {
+        if (event.target.dataset.itemField !== "imageFileId") return;
+        const preview = event.target.closest(".order-item-editor").querySelector(".item-editor-preview");
+        this.releaseImages(preview);
+        preview.querySelector("img")?.remove();
+        if (event.target.value) preview.insertAdjacentHTML("afterbegin", `<img class="product-thumb" data-image-file="${esc(event.target.value)}" alt="商品图片">`);
+        this.hydrateImages(preview);
+      });
+      this.hydrateImages(this.dialog);
+    });
   }
   orderDetail(id) {
     const o = this.data.orders.find((o) => o.id === id);
     if (!o) return;
-    const info = [
-      ["业务单号", o.number],
-      ["平台单号", o.externalId],
-      ["店铺", o.store],
-      ["订单状态", o.status],
-      ["收件人", o.recipient],
-      ["国家 / 城市", `${o.country} / ${o.city}`],
-      ["地址", `${o.address} ${o.postal}`],
-      ["商品", `${o.product} × ${o.quantity}`],
-      ["SKU / 规格", `${o.sku || "未绑定"} / ${o.variation || "—"}`],
-      ["金额", `${o.currency} ${o.amount}`],
-      ["重量", `${o.weight || 0} g`],
-      ["备注", o.notes],
-    ];
-    this.dialogForm(
-      "订单详情 · " + o.number,
-      `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}</div><dl class="detail-grid">${info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || "—")}</dd>`).join("")}</dl>${o.status === "待复核" ? `<h3>复核与 SKU 绑定</h3>${fields([field("sku", "选择已核对的 SKU", "select", { options: [["", "请选择 SKU"], ...this.data.skus.filter((s) => s.enabled).map((s) => [s.code, `${s.code} · ${s.name}`])], required: true })], o)}<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、商品规格、数量和申报资料</label>` : ""}<h3>原始资料</h3><div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">该订单没有附加图片。</p>'}</div><h3>处理记录</h3>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}`,
-      o.status === "待复核"
-        ? (v) => {
-            this.store.review(id, v.sku);
-            this.toast("复核完成，可选择物流");
-          }
-        : null,
-      "确认复核",
-      true,
-    );
+    const items = orderItems(o);
+    const address = [["收件人", o.recipient], ["电话", o.phone], ["国家 / 地区", o.countryName || o.country], ["州 / 省", o.state], ["城市", o.city], ["区 / 县", o.district], ["地址 1", o.address], ["地址 2", o.address2], ["邮编", o.postal], ["公司", o.company], ["税号", o.taxId]];
+    const steps = ["待复核", "待选物流", "仓库处理中", "已发货"];
+    const step = steps.indexOf(o.status);
+    const shipment = this.data.shipments.find((s) => s.orderId === id && s.status !== "已取消");
+    const skuOptions = [["", "请选择 SKU"], ...this.data.skus.filter((s) => s.enabled).map((s) => [s.code, `${s.code} · ${s.name}`])];
+    const rows = items.map((item, index) => {
+      const sku = this.data.skus.find((s) => s.code === item.sku);
+      return `<tr><td>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}">` : '<span class="product-placeholder">暂无图片</span>'}</td>
+        <td><strong>${esc(item.title)}</strong><small>平台 SKU：${esc(item.platformSku || item.sku || "未提供")}</small><small>${esc(item.variation || "")}</small></td>
+        <td>${item.quantity}</td><td>${item.unitPrice == null ? "—" : `${esc(o.currency)} ${item.unitPrice}`}</td>
+        <td>${sku ? `${esc(sku.name)}<small>${esc(sku.englishName || "英文名未填写")}</small><small>${esc(sku.currency)} ${esc(sku.value)} / ${esc(sku.weight)} g</small><small>HS：${esc(sku.hsCode || "待补充")}</small>` : '<span class="muted">待绑定申报资料</span>'}</td>
+        <td>${o.status === "待复核" ? `<label class="sr-only" for="review-sku-${index}">第 ${index+1} 件商品的内部 SKU</label><select id="review-sku-${index}" name="sku${index}" required>${options(skuOptions, item.sku)}</select>` : esc(item.sku || "—")}</td></tr>`;
+    });
+    this.dialogForm("订单详情 · " + (o.externalId || o.number),
+      `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}</div>
+      <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单总额</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
+      <ol class="order-progress">${steps.map((name, i) => `<li class="${i <= step ? "done" : ""}" ${i === step ? 'aria-current="step"' : ""}>${name}</li>`).join("")}</ol>
+      <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
+      <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "内部 SKU"], rows)}</section>
+      ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品的 SKU、数量和申报资料</label>' : ""}
+      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking)}（演练物流单）` : "尚未选择物流与发货仓库"}</p></section>
+      <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? `<p>礼品订单${o.giftMessage ? " · " + esc(o.giftMessage) : ""}</p>` : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
+      <details class="order-extra"><summary>处理记录</summary>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}</details>`,
+      o.status === "待复核" ? (v) => { this.store.review(id, items.map((_item, index) => v[`sku${index}`])); this.toast("复核完成，可选择物流"); } : null,
+      "确认复核", true);
     this.bindDialogActions();
+    queueMicrotask(() => this.hydrateImages(this.dialog));
   }
   bindDialogActions() {
     queueMicrotask(() => {
@@ -487,35 +538,24 @@ export class WorkspaceUI {
         });
     });
   }
-  upload() {
-    return (
-      this.heading(
-        "订单助手",
-        "按原版流程分别上传订单截图和产品辨认图，再核对资料。",
-        btn("手工新建订单", "new-order", "", true),
-      ) +
-      `<div class="notice">AI 服务未连接。可先上传图片留档，粘贴订单文本提取字段，再人工复核；此处不会产生虚假的 AI 识别结果。<div class="page-actions"><button class="action-button" disabled>开始 AI 识别（服务未连接）</button></div></div>` +
-      `<div class="upload-grid">${["订单截图", "产品辨认图"]
-        .map((kind, i) =>
-          this.panel(
-            `${i + 1}　上传${kind}`,
-            `<div class="upload-zone"><div class="upload-symbol" aria-hidden="true">＋</div><strong>拖入图片，或选择文件</strong><p>${i ? "用于拣货、外观核对和仓库单据，不参与地址识别。" : "请包含订单号、收件地址、SKU、数量、金额与币种。"}</p><label class="file-button">选择${kind}<input type="file" accept="image/png,image/jpeg,image/webp" multiple data-files="${kind}"></label><small>PNG / JPG / WebP，单张不超过 8 MB</small></div><div class="file-list">${
-              this.attachments
-                .filter((a) => a.kind === kind)
-                .map(
-                  (a) =>
-                    `<div class="file-row"><img src="${a.url}" alt="${esc(a.name)}"><span>${esc(a.name)}<small>${Math.ceil(a.size / 1024)} KB · 已保存本机</small></span>${btn("预览", "preview-file", a.id)}${btn("移除", "remove-file", a.id)}</div>`,
-                )
-                .join("") || '<p class="muted">尚未选择图片</p>'
-            }</div>`,
-          ),
-        )
-        .join("")}</div>` +
-      this.panel(
-        "订单资料录入",
-        `<div class="panel-padding"><p>已有文本订单可提取常用字段；CSV 可批量导入。图片保存在本机，不上传至外部服务。</p><div class="page-actions">${btn("粘贴文本 / 提取字段", "parse-text")}${btn("CSV 导入订单", "import-orders")}${btn("下载 CSV 模板", "download-order-template")}${btn("根据所选资料建单", "new-order", "", true)}</div></div>`,
-      )
-    );
+  upload() { return this.pdf.render(); }
+  releaseImages(root) {
+    for (const image of root.querySelectorAll("img")) {
+      if (!image.src.startsWith("blob:")) continue;
+      URL.revokeObjectURL(image.src);
+      this.imageUrls = this.imageUrls.filter((url) => url !== image.src);
+    }
+  }
+  async hydrateImages(root) {
+    for (const image of root.querySelectorAll("img[data-image-file]")) {
+      try {
+        const file = await this.fileDb("get", image.dataset.imageFile);
+        if (!file || !image.isConnected || image.src.startsWith("blob:")) continue;
+        const url = URL.createObjectURL(file.blob);
+        this.imageUrls.push(url);
+        image.src = url;
+      } catch { image.alt = "图片暂不可用"; }
+    }
   }
   async attachmentDb() {
     return new Promise((resolve, reject) => {
@@ -524,7 +564,7 @@ export class WorkspaceUI {
         req.result.createObjectStore("files", { keyPath: "id" });
       req.onsuccess = () => resolve(req.result);
       req.onerror = () =>
-        reject(new Error("浏览器无法保存图片。请检查存储权限。"));
+        reject(new Error("浏览器无法保存文件。请检查存储权限。"));
     });
   }
   async fileDb(method, value) {
@@ -537,36 +577,22 @@ export class WorkspaceUI {
         );
         const req = tx.objectStore("files")[method](value);
         tx.oncomplete = () => resolve(req.result);
-        tx.onerror = () => reject(new Error("图片存储失败。"));
+        tx.onerror = () => reject(new Error("文件存储失败。"));
       });
     } finally {
       db.close();
     }
   }
-  async addFiles(files, kind = "订单截图") {
-    for (const f of files) {
-      if (!["image/png", "image/jpeg", "image/webp"].includes(f.type))
-        throw new Error("只支持 PNG、JPEG 和 WebP 图片。");
-      if (f.size > 8 * 1024 * 1024) throw new Error("单张图片不能超过 8 MB。");
-      if (this.attachments.length >= 20)
-        throw new Error("每笔订单最多上传 20 张图片。");
-      const id = uid("FILE");
-      await this.fileDb("put", { id, blob: f, name: f.name });
-      const url = URL.createObjectURL(f);
-      this.attachmentUrls.push(url);
-      this.attachments.push({ id, url, name: f.name, size: f.size, kind });
-    }
-    this.render();
-    this.toast("图片已保存到当前浏览器");
-  }
   async viewFile(id) {
     const file = await this.fileDb("get", id);
     if (!file)
-      throw new Error("当前浏览器未找到这张图片；备份文件不包含图片原件。");
+      throw new Error("当前浏览器未找到原文件；JSON 备份不包含 PDF 和图片原件。");
     const url = URL.createObjectURL(file.blob);
     this.dialogForm(
       file.name,
-      `<img class="image-preview" src="${url}" alt="${esc(file.name)}">`,
+      file.blob.type === "application/pdf"
+        ? `<p>原始 PDF 保存在当前浏览器。</p><a class="action-button primary" href="${url}" download="${esc(file.name)}">下载原 PDF</a>`
+        : `<img class="image-preview" src="${url}" alt="${esc(file.name)}">`,
       null,
       "",
       true,
@@ -712,7 +738,7 @@ export class WorkspaceUI {
     const shipment = this.data.shipments.find(
       (s) => s.orderId === orderId && s.status !== "已取消",
     );
-    const html = `<div id="printSheet" class="print-sheet"><div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc(o.address + " / " + o.city + " / " + o.postal + " / " + o.country)}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${table(["SKU", "商品名称", "规格 / 定制", "数量"], [`<tr><td>${esc(o.sku)}</td><td>${esc(o.product)}</td><td>${esc(o.variation || "—")}</td><td>${o.quantity}</td></tr>`])}<p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p></div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p></div>`;
+    const html = `<div id="printSheet" class="print-sheet"><div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${table(["SKU", "商品名称", "规格 / 定制", "数量"], orderItems(o).map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td>${esc(i.variation || "—")}</td><td>${i.quantity}</td></tr>`))}<p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p></div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p></div>`;
     const printMeta = `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;
     const printable = html.replace(
       '<p class="print-footer">',
@@ -841,10 +867,7 @@ export class WorkspaceUI {
     const rows = this.data[key].filter((r) => this.matches(r));
     return this.panel(
       cfg.title,
-      (key === "stores"
-        ? '<p class="notice">Etsy 授权状态：未连接。Shop ID 是配置记录，不代表已完成 OAuth 授权。</p>'
-        : "") +
-        this.toolbar() +
+      this.toolbar() +
         table(
           [...fs.map((f) => esc(f.label)), "状态", "操作"],
           rows.map(
@@ -880,63 +903,20 @@ export class WorkspaceUI {
       ),
     );
   }
-  async openEtsyConfig() {
-    if (!this.apiAdmin) throw new Error("此功能仅限服务端验证的站点管理员。");
-    const data = await this.request("/api/bridge?route=admin-etsy-config");
-    this.etsyConfigs = data.items;
-    this.dialogForm("Etsy API 配置 · 仅管理员",
-      `<p class="notice">配置与授权令牌在服务端加密保存。每家店先保存凭据，再点击官方授权。更换应用凭据需重新授权。请在 Etsy 应用中登记回调地址：<code>${esc(location.origin + "/etsy-callback.html")}</code></p>
-      <div class="page-actions">${btn("添加店铺配置", "etsy-config-edit", "", true)}</div>` +
-      table(["店铺 / Shop ID", "配置状态", "凭据", "最近修改", "操作"], this.etsyConfigs.map((row) =>
-        `<tr><td>${esc(row.name)}<small>${esc(row.shopId)}</small></td><td>${tag(row.enabled ? "启用" : "停用")}<small>${esc(row.authorizationStatus)}</small></td><td>${row.hasCredentials ? "已保存（不回显）" : "未配置"}</td><td>${date(row.updatedAt)}<small>${esc(row.updatedBy)}</small></td><td>${btn("修改 / 停用", "etsy-config-edit", row.shopId)}${btn(row.authorized ? "重新授权" : "官方授权", "etsy-authorize", row.shopId)}</td></tr>`)),
-      null, "", true);
-    this.bindDialogActions();
-  }
-  editEtsyConfig(shopId) {
-    if (!this.apiAdmin) throw new Error("此功能仅限服务端验证的站点管理员。");
-    const row = this.etsyConfigs.find((r) => r.shopId === shopId);
-    if (shopId && !row) throw new Error("请刷新配置列表后重试。");
-    this.dialogForm(row ? "修改 Etsy API 配置" : "添加 Etsy 店铺配置",
-      `<p class="notice">不要填写 Etsy 登录密码。应用 Keystring / Shared Secret 只发送到本站后台加密保存，不会回显。${row ? "不更换凭据时，两项密钥均留空；更换时两项同时填写并重新授权。" : "保存后请单独完成该店铺的官方授权。"}</p>` +
-      fields([field("shopId", "Etsy Shop ID", "text", { required: true }),
-        field("name", "店铺名称", "text", { required: true }),
-        field("enabled", "配置状态（不代表同步已运行）", "select", { options: [["false", "停用"], ["true", "启用"]] })],
-        row ? { ...row, enabled: String(row.enabled) } : { enabled: "false" }) +
-      `<div class="form-grid"><div class="form-field"><label for="etsyKeystring">应用 Keystring</label><input id="etsyKeystring" name="keystring" type="password" autocomplete="new-password" maxlength="500" ${row ? "" : "required"}></div>
-      <div class="form-field"><label for="etsySharedSecret">应用 Shared Secret</label><input id="etsySharedSecret" name="sharedSecret" type="password" autocomplete="new-password" maxlength="500" ${row ? "" : "required"}></div></div>`,
-      async (values, form) => {
-        try {
-          await this.request("/api/bridge?route=admin-etsy-config", { method: "POST", body: JSON.stringify({
-            shopId: row?.shopId || values.shopId.trim(), name: values.name, enabled: values.enabled === "true",
-            revision: row?.revision || 0, keystring: values.keystring, sharedSecret: values.sharedSecret,
-          }) });
-          this.toast("API 配置已加密保存，请确认官方授权状态后同步");
-          setTimeout(() => this.openEtsyConfig().catch((e) => this.toast(e.message)), 0);
-        } finally {
-          form.querySelector("#etsyKeystring").value = "";
-          form.querySelector("#etsySharedSecret").value = "";
-        }
-      }, "加密保存", true);
-    queueMicrotask(() => {
-      if (row) this.dialog.querySelector("#field-shopId").readOnly = true;
-    });
-  }
   settings() {
     return (
-      this.heading("连接与安全", "当前站点、原服务器与浏览器数据存储状态。") +
-      (this.serverConfigAdmin ? this.panel("部署维护 · 仅管理员", `<div class="panel-padding"><p>仅供部署维护人员补充缺失的服务器配置。日常添加店铺和同步订单无需操作此项，已有密钥和数据库连接不会被覆盖。</p>${btn("服务器配置（管理员）", "server-config-open")}</div>`) : "") +
+      this.heading("连接与安全", "当前站点与本机订单资料存储状态。") +
       this.panel(
         "当前连接",
-        `<div class="panel-padding"><dl class="detail-grid"><dt>运行方式</dt><dd>Vercel / 浏览器工作台</dd><dt>当前账号</dt><dd>${esc(this.actor)}</dd><dt>当前模式</dt><dd>浏览器演练，数据仅保存本机</dd><dt>原生产服务器</dt><dd>${esc(this.meta?.upstream || "未配置")}</dd><dt>数据保存</dt><dd>订单与设置：localStorage；图片：IndexedDB</dd><dt>账号密码</dt><dd>由 Vercel 服务端验证，不保存到本机工作区</dd></dl><p class="notice">同一浏览器的演练数据由此站点的使用者共享；清除浏览器数据后会丢失，请定期导出备份。跨设备协作需接入数据库。</p><div class="page-actions">${btn("导出备份", "backup")}${btn("打印设置", "printer")}</div></div>`,
+        `<div class="panel-padding"><dl class="detail-grid"><dt>运行方式</dt><dd>Vercel / 浏览器工作台</dd><dt>当前账号</dt><dd>${esc(this.actor)}</dd><dt>当前模式</dt><dd>PDF 半自动导入，订单资料保存本机</dd><dt>原生产服务器</dt><dd>${esc(this.meta?.upstream || "未配置")}</dd><dt>数据保存</dt><dd>订单与设置：localStorage；PDF 与图片：IndexedDB</dd><dt>账号密码</dt><dd>由 Vercel 服务端验证，不保存到本机工作区</dd></dl><p class="notice">同一浏览器的工作区资料由此站点的使用者共享；清除浏览器数据后会丢失，请定期导出备份。跨设备协作需接入数据库。</p><div class="page-actions">${btn("导出备份", "backup")}${btn("打印设置", "printer")}</div></div>`,
       )
     );
   }
   async change(e) {
     const input = e.target;
     try {
-      if (input.id === "cloudSince") { this.cloud.since = input.value; return; }
-      if (input.dataset.files) {
-        await this.addFiles([...input.files], input.dataset.files);
+      if (input.id === "pdfFiles") {
+        await this.pdf.addFiles([...input.files]);
         return;
       }
       if (input.id === "statusFilter") {
@@ -973,13 +953,14 @@ export class WorkspaceUI {
       }
     } catch (err) {
       this.toast(err.message);
+      if (input.id === "pdfFiles") { this.pdf.error = err.message; this.render(); }
     }
   }
-  async importCsv(key) {
-    const isOrders = key === "orders";
+  async importPricesCsv() {
+    const key = "prices";
     this.dialogForm(
-      isOrders ? "CSV 导入订单" : "CSV 导入价格",
-      `<p>请使用导出 / 模板中的英文字段名。文件上限 1 MB，最多 500 行。所有数据验证通过后一次保存。</p><input id="csvFile" name="csvFile" type="file" accept=".csv,text/csv" required><p class="muted">${isOrders ? "必须包含 store, recipient, country, city, postal, address, product, quantity, amount, currency。" : "必须包含 name, firstWeight, firstPrice, stepWeight, stepPrice, effective。"}</p>`,
+      "CSV 导入价格",
+      `<p>请使用导出 / 模板中的英文字段名。文件上限 1 MB，最多 500 行。所有数据验证通过后一次保存。</p><input id="csvFile" name="csvFile" type="file" accept=".csv,text/csv" required><p class="muted">必须包含 name, firstWeight, firstPrice, stepWeight, stepPrice, effective。</p>`,
       async (_v, form) => {
         const f = form.querySelector("#csvFile").files[0];
         if (f.size > 1024 * 1024) throw new Error("CSV 文件不能超过 1 MB。");
@@ -997,12 +978,11 @@ export class WorkspaceUI {
         };
         const sandbox = new WorkspaceStore(memory, this.actor);
         for (const row of rows) {
-          if (isOrders) sandbox.saveOrder({ ...row, synthetic: true });
-          else sandbox.saveCatalog(key, row);
+          sandbox.saveCatalog(key, row);
         }
         this.store.commit(
           "批量 CSV 导入",
-          `${rows.length} 条${isOrders ? "订单" : "价格"}`,
+          `${rows.length} 条价格`,
           (d) => {
             d[key] = sandbox.data[key];
           },
@@ -1013,24 +993,8 @@ export class WorkspaceUI {
     );
   }
   async action(action, id, el) {
-    if (action === "server-config-open") return openServerSetup(this);
-    if (action === "cloud-open") return this.cloud.open();
-    if (action.startsWith("cloud-")) return this.cloud.action(action.slice(6), id);
+    if (action.startsWith("pdf-")) return this.pdf.action(action.slice(4), id);
     switch (action) {
-      case "etsy-authorize": {
-        if (!this.apiAdmin) throw new Error("请重新登录管理员账号。");
-        const data = await this.request("/api/bridge?route=etsy-authorize", { method: "POST", body: JSON.stringify({ shopId: id }) });
-        const url = new URL(data.url);
-        if (url.origin !== "https://www.etsy.com" || url.pathname !== "/oauth/connect") throw new Error("授权链接无效。");
-        location.assign(url.href);
-        break;
-      }
-      case "etsy-config-open":
-        await this.openEtsyConfig();
-        break;
-      case "etsy-config-edit":
-        this.editEtsyConfig(id);
-        break;
       case "goto":
         document.querySelector(`[data-page="${id}"]`)?.click();
         break;
@@ -1087,7 +1051,7 @@ export class WorkspaceUI {
           rows.some(
             (o) =>
               o.status !== "待复核" ||
-              !this.data.skus.some((s) => s.enabled && s.code === o.sku),
+              orderItems(o).some((item) => !this.data.skus.some((s) => s.enabled && s.code === item.sku)),
           )
         )
           throw new Error(
@@ -1097,14 +1061,7 @@ export class WorkspaceUI {
           "批量复核",
           `确认已逐笔核对所选 ${rows.length} 笔订单的收件、商品和申报资料？`,
           () => {
-            this.store.commit("批量复核", `${rows.length} 笔订单`, (d) => {
-              d.orders
-                .filter((o) => this.selected.has(o.id))
-                .forEach((o) => {
-                  o.status = "待选物流";
-                  o.updatedAt = now();
-                });
-            });
+            this.store.reviewOrders(rows.map((o) => o.id));
             this.selected.clear();
             this.toast("批量复核完成");
           },
@@ -1276,58 +1233,11 @@ export class WorkspaceUI {
           "application/json",
         );
         break;
-      case "download-order-template":
-        download(
-          ORDER_TEMPLATE_FILENAME,
-          csvEncode([ORDER_TEMPLATE_EXAMPLE], ORDER_CSV_COLUMNS),
-          "text/csv;charset=utf-8",
-        );
-        break;
-      case "import-orders":
-        await this.importCsv("orders");
-        break;
       case "import-prices":
-        await this.importCsv("prices");
+        await this.importPricesCsv();
         break;
-      case "parse-text":
-        this.dialogForm(
-          "从订单文本提取字段",
-          `<p>按“字段：内容”逐行粘贴。支持收件人、国家、城市、邮编、地址、商品、SKU、数量、金额、店铺和订单号。使用规则提取，不是 AI 识别。</p>${fields([field("text", "订单文本", "textarea", { required: true })])}`,
-          (v) => {
-            const map = {
-              收件人: "recipient",
-              国家: "country",
-              城市: "city",
-              邮编: "postal",
-              地址: "address",
-              商品: "product",
-              SKU: "sku",
-              数量: "quantity",
-              金额: "amount",
-              店铺: "store",
-              订单号: "externalId",
-              币种: "currency",
-            };
-            const initial = {};
-            for (const line of v.text.split("\n")) {
-              const m = line.match(/^\s*([^:：]+)[:：]\s*(.*)$/);
-              if (m && Object.hasOwn(map, m[1].trim()))
-                initial[map[m[1].trim()]] = m[2].trim();
-            }
-            if (!Object.keys(initial).length)
-              throw new Error("未找到可提取字段，请使用“收件人：张三”格式。");
-            setTimeout(() => this.orderForm(null, initial), 0);
-          },
-          "提取并人工复核",
-        );
-        break;
-      case "preview-file":
       case "view-file":
         await this.viewFile(id);
-        break;
-      case "remove-file":
-        this.attachments = this.attachments.filter((a) => a.id !== id);
-        this.render();
         break;
       case "customer-report": {
         const totals = new Map();

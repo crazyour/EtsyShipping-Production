@@ -58,7 +58,6 @@ try {
     "returns",
     "tracking",
     "master",
-    "etsyCloud",
     "settings",
     "dashboard",
   ]) {
@@ -89,7 +88,7 @@ try {
       ).id,
   );
   await action("order", orderId);
-  await page.locator("#field-sku").selectOption("BM-01");
+  await page.locator("#review-sku-0").selectOption("BM-01");
   await page.locator('[name="reviewed"]').check();
   await submit();
   await navigate("shipping");
@@ -168,52 +167,8 @@ try {
     /Browser Test Store/,
   );
   await navigate("upload");
-  await action("import-orders");
-  await page
-    .locator("#csvFile")
-    .setInputFiles({
-      name: "orders.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(
-        "store,externalId,recipient,country,city,postal,address,product,quantity,amount,currency\nHana Metal,CSV-TEST,CSV Buyer,US,Seattle,98101,Test Road,CSV product,1,12,USD",
-      ),
-    });
-  await submit();
-  assert.equal(
-    await page.evaluate(() =>
-      JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).orders.some(
-        (o) => o.externalId === "CSV-TEST",
-      ),
-    ),
-    true,
-  );
-  await action("parse-text");
-  await fill({
-    text: "收件人：Parsed Buyer\n国家：US\n城市：Seattle\n邮编：98101\n地址：Test Road\n商品：Test product\n数量：1\n金额：12\n币种：USD",
-  });
-  await page.locator("#workForm [type=submit]").click();
-  await page.locator("#field-recipient").waitFor();
-  assert.equal(
-    await page.locator("#field-recipient").inputValue(),
-    "Parsed Buyer",
-  );
-  await page.locator("#workDialog [data-close]").first().click();
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfZkAAAAASUVORK5CYII=",
-    "base64",
-  );
-  await page.locator('[data-files="订单截图"]').setInputFiles({
-    name: "test-order.png",
-    mimeType: "image/png",
-    buffer: png,
-  });
-  await page
-    .locator(".file-row")
-    .filter({ hasText: "test-order.png" })
-    .waitFor();
-  await action("preview-file");
-  await page.locator(".image-preview").waitFor();
-  await page.locator("#workDialog [data-close]").first().click();
+  assert.equal(await page.locator("#pdfFiles").count(), 1);
+  assert.equal(await page.locator('[data-action="parse-text"], [data-action="import-orders"], [data-page="etsyCloud"]').count(), 0);
   await navigate("orders");
   await page.locator("#workspaceSearch").fill("BROWSER-TEST");
   assert.match(await page.locator("#pageContent").innerText(), /Browser Buyer/);
@@ -264,7 +219,7 @@ try {
   await page.locator("#workDialog [data-close]").first().click();
   assert.deepEqual(errors, []);
   console.log(
-    "Browser flow passed: navigation, order/review/shipping/warehouse/return/tracking, catalog forms, text extraction, image upload, reload persistence, desktop and mobile layouts.",
+    "Browser flow passed: navigation, order/review/shipping/warehouse/return/tracking, catalog forms, PDF entry, removed legacy entries, reload persistence, desktop and mobile layouts.",
   );
 } catch (e) {
   await page.screenshot({ path: "test-output/failure.png", fullPage: true });

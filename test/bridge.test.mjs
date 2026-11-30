@@ -77,7 +77,7 @@ test("Vercel 站点管理员凭据仅在服务端验证", async () => {
   const originalFetch = globalThis.fetch;
   // This test covers bootstrap login without storage. Production builds may already
   // have real credentials; never inherit them into this fixture or contact real Redis.
-  const storageKeys = ["ETSY_CONFIG_ENCRYPTION_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "SITE_PUBLIC_ORIGIN"];
+  const storageKeys = ["SITE_SESSION_SECRET", "ETSY_CONFIG_ENCRYPTION_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "SITE_PUBLIC_ORIGIN"];
   const originalStorage = Object.fromEntries(storageKeys.map((key) => [key, process.env[key]]));
   for (const key of storageKeys) delete process.env[key];
   let forwarded = false;

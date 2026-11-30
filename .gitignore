@@ -3,3 +3,8 @@
 test-output/
 etsy-local.config.json
 etsy-exports/
+
+__pycache__/
+*.pyc
+.venv/
+node_modules/

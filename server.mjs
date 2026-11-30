@@ -3,6 +3,10 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import bridge from "./api/bridge.js";
+import { extractLocally } from "./lib/pdf-dev.mjs";
+
+// Local secrets stay outside static files and are never sent to the browser.
+try { process.loadEnvFile?.(".env.local"); } catch (error) { if (error.code !== "ENOENT") throw error; }
 
 const ROOT = fileURLToPath(new URL("./dist/", import.meta.url)).replace(/\/$/, "");
 const HOST = process.env.HOST || "127.0.0.1";
@@ -30,7 +34,7 @@ async function serveStatic(response, pathname) {
     response.writeHead(200, {
       "Content-Type": MIME[extname(file)] || "application/octet-stream",
       "Cache-Control": "no-store, max-age=0",
-      "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: https://i.etsystatic.com; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
       "X-Frame-Options": "DENY", "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
     });
@@ -41,6 +45,7 @@ async function serveStatic(response, pathname) {
 http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://${HOST}:${PORT}`);
+    if (url.pathname === "/api/pdf_extract") return await extractLocally(request, response);
     if (url.pathname === "/api/bridge") return await bridge(request, response);
     if (request.method !== "GET" && request.method !== "HEAD") return sendNotFound(response);
     return await serveStatic(response, url.pathname);

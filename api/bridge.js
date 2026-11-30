@@ -1,8 +1,5 @@
 import { adminSetup, matchesSecret, issueAdminSession, limitAdminLogin, requireAdmin,
-  requireSameOrigin, revokeAdminSession, cookie, listConfigs, saveConfig } from "../lib/admin-config.mjs";
-import { withCloudLock, startAuthorization, completeAuthorization, startSync, stepSync,
-  syncStatus, retrySync, listCloudOrders } from "../lib/etsy-cloud.mjs";
-import { configureServer, serverSetupStatus } from "../lib/server-setup.mjs";
+  requireSameOrigin, revokeAdminSession, cookie } from "../lib/admin-config.mjs";
 const DEFAULT_UPSTREAM = "https://shipping.sunfacework.com";
 const routes = {
   runtime: { path: "/api/runtime/status", auth: false, params: [] },
@@ -101,46 +98,21 @@ export default async function handler(request, response) {
     const url = new URL(request.url || "/", "http://localhost");
     const route = url.searchParams.get("route");
     const method = request.method || "GET";
-    if (route === "admin-server-config") {
-      if (method !== "POST") return send(response, 405, { error: "服务器配置需要 POST 并重新验证管理员密码。" });
-      return send(response, 200, await configureServer(request, await jsonBody(request)));
-    }
-    const cloudRoutes = {
-      "etsy-authorize": { method: "POST", run: (input) => startAuthorization(request, input) },
-      "etsy-callback": { method: "POST", run: (input) => completeAuthorization(request, input) },
-      "etsy-sync-start": { method: "POST", run: startSync },
-      "etsy-sync-step": { method: "POST", run: stepSync },
-      "etsy-sync-retry": { method: "POST", run: retrySync },
-      "etsy-sync-status": { method: "GET", run: syncStatus },
-      "etsy-cloud-orders": { method: "GET", run: listCloudOrders },
-    };
-    if (Object.hasOwn(cloudRoutes, route)) {
+    if (route === "pdf-status" && method === "GET") {
       await requireAdmin(request);
-      const endpoint = cloudRoutes[route];
-      if (method !== endpoint.method) return send(response, 405, { error: "不支持此操作。" });
-      if (method === "POST") requireSameOrigin(request);
-      const input = method === "POST" ? await jsonBody(request) : Object.fromEntries(url.searchParams);
-      return send(response, 200, await endpoint.run(input));
+      return send(response, 200, { configured: Boolean(process.env.OPENAI_API_KEY?.trim()),
+        model: process.env.OPENAI_ORDER_MODEL || "gpt-6-luna",
+        fallbackModel: process.env.OPENAI_ORDER_FALLBACK_MODEL ?? "gpt-6.2-sol" });
     }
     if (route === "admin-session" && method === "GET") {
       try { const userName = await requireAdmin(request); return send(response, 200, { admin: true, userName,
-        serverConfigAdmin: true, serverConfig: serverSetupStatus() }); }
+        pdfEnabled: Boolean(process.env.OPENAI_API_KEY?.trim()) }); }
       catch (e) { if (e.status !== 403) throw e; return send(response, 200, { admin: false }); }
     }
     if (route === "admin-logout" && method === "POST") {
       requireSameOrigin(request);
       await revokeAdminSession(request);
       return send(response, 200, { ok: true }, { "Set-Cookie": cookie("", 0) });
-    }
-    if (route === "admin-etsy-config") {
-      const actor = await requireAdmin(request);
-      if (method === "GET") return send(response, 200, { items: await listConfigs() });
-      if (method === "POST") {
-        requireSameOrigin(request);
-        const data = await jsonBody(request);
-        return send(response, 200, { item: await withCloudLock(() => saveConfig(data, actor)) });
-      }
-      return send(response, 405, { error: "不支持此操作。" });
     }
     if (route === "meta" && method === "GET") {
       return send(response, 200, {
@@ -165,7 +137,7 @@ export default async function handler(request, response) {
         if (!matchesSecret(password, siteAdmin.password)) return send(response, 401, { error: "用户名或密码错误。" });
         const sessionCookie = setup.ready ? await issueAdminSession(request) : cookie("", 0);
         return send(response, 200, { demoAccess: true, userName, roles: ["管理员"],
-          serverConfigAdmin: true, serverConfig: serverSetupStatus(),
+          pdfEnabled: Boolean(process.env.OPENAI_API_KEY?.trim()),
           apiAdmin: setup.ready, apiAdminNotice: setup.reason || "" }, { "Set-Cookie": sessionCookie });
       }
       await revokeAdminSession(request);

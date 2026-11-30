@@ -11,8 +11,6 @@ const state = {
   liveLoading: false,
   apiAdmin: false,
   apiAdminNotice: "",
-  serverConfigAdmin: false,
-  serverConfig: null,
 };
 const esc = (v) =>
   String(v ?? "").replace(
@@ -44,7 +42,8 @@ async function request(path, options = {}) {
     cache: "no-store",
     headers: {
       "X-Admin-Action": "1",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.body && !(options.body instanceof Blob) ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
       ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
     },
   });
@@ -80,15 +79,10 @@ async function checkServer() {
 function clearSession() {
   state.apiAdmin = false;
   state.apiAdminNotice = "";
-  state.serverConfigAdmin = false;
-  state.serverConfig = null;
   if (state.workspace) {
     state.workspace.apiAdmin = false;
     state.workspace.apiAdminNotice = "";
-    state.workspace.serverConfigAdmin = false;
-    state.workspace.serverConfig = null;
-    state.workspace.etsyConfigs = [];
-    state.workspace.cloud.reset();
+    state.workspace.pdf.reset();
   }
   $("#workDialog")?.close();
   $("#workDialog")?.replaceChildren();
@@ -111,12 +105,12 @@ function enterApp(mode, user) {
   $("#currentUser").textContent = user;
   $("#userInitial").textContent = user.slice(0, 1).toUpperCase();
   $("#currentRole").textContent =
-    mode === "demo" ? (state.apiAdmin || state.serverConfigAdmin ? "站点管理员" : "网页演练管理员") : "生产账号 · 只读";
+    mode === "demo" ? (state.apiAdmin ? "站点管理员" : "网页演练管理员") : "生产账号 · 只读";
   $("#environmentLabel").textContent =
     mode === "demo" ? "WEB WORKSPACE" : "PRODUCTION";
   $("#modeNotice").textContent =
     mode === "demo"
-      ? "演练工作区保存在当前浏览器；Etsy 订单同步独立保存在网站后台"
+      ? "订单、PDF 与商品图保存在当前浏览器；物流制单仍为演练，不会自动寄递"
       : "生产账号 · 原服务器数据；网页新增写入流程请在演练工作区使用";
   if (mode === "demo") {
     try {
@@ -129,14 +123,10 @@ function enterApp(mode, user) {
           meta: state.meta,
           apiAdmin: state.apiAdmin,
           apiAdminNotice: state.apiAdminNotice,
-          serverConfigAdmin: state.serverConfigAdmin,
-          serverConfig: state.serverConfig,
         });
       state.workspace.actor = user;
       state.workspace.apiAdmin = state.apiAdmin;
       state.workspace.apiAdminNotice = state.apiAdminNotice;
-      state.workspace.serverConfigAdmin = state.serverConfigAdmin;
-      state.workspace.serverConfig = state.serverConfig;
       state.workspace.store.actor = user;
     } catch (e) {
       toast(e.message);
@@ -145,7 +135,7 @@ function enterApp(mode, user) {
       return;
     }
   }
-  showPage("dashboard");
+  showPage(mode === "demo" ? "upload" : "dashboard");
   if (mode === "live") loadLive();
 }
 function showPage(page) {
@@ -159,8 +149,7 @@ function showPage(page) {
   $("#menuButton").setAttribute("aria-expanded", "false");
   $("#workspaceTitle").textContent = pages[page] || "工作台";
   if (state.mode === "demo") {
-    if (page === "etsyCloud") state.workspace?.cloud.open().catch((e) => toast(e.message));
-    else state.workspace?.navigate(page);
+    state.workspace?.navigate(page);
   } else renderLive();
   $("#pageContent").focus({ preventScroll: true });
 }
@@ -197,8 +186,6 @@ async function login(e) {
       // Authority comes only from the server-issued HttpOnly session, never local roles.
       state.apiAdmin = data.apiAdmin === true;
       state.apiAdminNotice = data.apiAdminNotice || "";
-      state.serverConfigAdmin = data.serverConfigAdmin === true;
-      state.serverConfig = data.serverConfig || null;
       enterApp("demo", pick(data, "userName") || userName);
       return;
     }
@@ -352,7 +339,6 @@ $("#refreshButton").addEventListener("click", async () => {
   if (state.mode === "live") loadLive();
   else {
     try {
-      if (state.workspace?.page === "etsyCloud") { await state.workspace.cloud.open(); return; }
       const { WorkspaceStore } = await import("./workspace-store.js");
       state.workspace.store = new WorkspaceStore(localStorage, state.user);
       state.workspace.render();
@@ -409,8 +395,6 @@ if (state.token && state.user) enterApp("live", state.user);
 else request("/api/bridge?route=admin-session").then((data) => {
   if (data.admin === true && $("#appView").hidden) {
     state.apiAdmin = true;
-    state.serverConfigAdmin = data.serverConfigAdmin === true;
-    state.serverConfig = data.serverConfig || null;
     enterApp("demo", data.userName);
   }
 }).catch(() => {});

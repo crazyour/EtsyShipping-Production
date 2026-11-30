@@ -725,44 +725,6 @@ tbody tr.selected-row {
   font-weight: 650;
   background: #eff6ff;
 }
-.upload-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-}
-.upload-zone {
-  margin: 16px;
-  border: 1px dashed #93c5fd;
-  background: #f8fbff;
-  border-radius: 4px;
-  padding: 24px 18px;
-  text-align: center;
-}
-.upload-grid > .section:nth-child(2) .upload-zone {
-  border-color: #6ee7b7;
-  background: #f7fdfb;
-}
-.upload-symbol {
-  font-size: 30px;
-  color: #2563eb;
-  line-height: 1;
-  margin: 4px 0 14px;
-}
-.upload-zone > strong {
-  display: block;
-  font-size: 15px;
-  color: #334155;
-}
-.upload-zone p {
-  margin: 8px 0 18px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.upload-zone small {
-  display: block;
-  color: var(--muted);
-  margin-top: 12px;
-}
 .file-button {
   position: relative;
   display: inline-block;
@@ -783,36 +745,6 @@ tbody tr.selected-row {
 }
 .file-button:focus-within {
   outline: 2px solid var(--blue);
-}
-.file-list {
-  padding: 0 16px 16px;
-}
-.file-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 11px;
-}
-.file-row img {
-  width: 48px;
-  height: 48px;
-  object-fit: contain;
-  background: #f1f5f9;
-}
-.file-row span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.file-row small {
-  display: block;
-  color: var(--muted);
-}
-.file-row button {
-  font-size: 10px;
-  padding: 5px;
 }
 .image-preview {
   max-width: 100%;
@@ -1022,24 +954,6 @@ dialog::backdrop {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 }
-.etsy-setup section + section {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-.etsy-setup .page-actions {
-  flex-wrap: wrap;
-  align-items: center;
-}
-.etsy-setup a, .etsy-setup code, .etsy-setup dd {
-  overflow-wrap: anywhere;
-}
-.etsy-setup summary {
-  cursor: pointer;
-  padding: 12px 0;
-}
-.etsy-setup dt { font-weight: 600; margin-top: 12px; }
-.etsy-setup dd { margin: 4px 0 0; }
 .form-field label {
   font-size: 12px;
 }
@@ -1263,8 +1177,7 @@ dialog::backdrop {
   .metric-card strong {
     font-size: 27px;
   }
-  .dashboard-grid,
-  .upload-grid {
+  .dashboard-grid {
     grid-template-columns: 1fr;
     gap: 0;
   }
@@ -1390,5 +1303,3 @@ dialog::backdrop {
     margin: 14mm;
   }
 }
-/* Keep real order photos legible without changing the existing compact workspace layout. */
-.etsy-order-image { width: 120px; height: 100px; object-fit: contain; }

@@ -1,4 +1,7 @@
 export const STORAGE_KEY = "etsyshipping.workspace.v1";
+export const ORDER_CURRENCIES = typeof Intl.supportedValuesOf === "function"
+  ? Intl.supportedValuesOf("currency")
+  : ["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", "NZD", "CHF", "HKD", "SGD"];
 export const ORDER_STATES = [
   "待复核",
   "待选物流",
@@ -25,14 +28,13 @@ const field = (key, label, type = "text", options = {}) => ({
 });
 export const catalogs = {
   stores: {
-    title: "店铺与 Etsy 授权",
+    title: "店铺资料",
     singular: "店铺",
     fields: [
       field("code", "店铺短码", "text", { required: true }),
       field("name", "店铺名称", "text", { required: true }),
       field("owner", "负责人"),
       field("warehouse", "默认仓库"),
-      field("etsyShopId", "Etsy Shop ID"),
       field("notes", "备注", "textarea"),
     ],
   },
@@ -488,6 +490,12 @@ export class WorkspaceStore {
       )
     )
       throw new Error("工作区订单数据无效。");
+    for (const order of data.orders) {
+      if (order.items !== undefined && (!Array.isArray(order.items) || !order.items.length ||
+          order.items.some((i) => !i || typeof i.title !== "string" || !i.title.trim() || !Number.isInteger(i.quantity) || i.quantity < 1) ||
+          order.items.reduce((sum, i) => sum + i.quantity, 0) !== order.quantity))
+        throw new Error("工作区商品明细或数量合计无效。");
+    }
     if (
       data.shipments.some(
         (s) =>
@@ -544,6 +552,23 @@ export class WorkspaceStore {
     return result;
   }
   saveOrder(values, id) {
+    values = { ...values };
+    if (Array.isArray(values.items)) {
+      if (!values.items.length || values.items.length > 100) throw new Error("每笔订单需要 1–100 条商品明细。");
+      values.items = values.items.map((item) => {
+        const quantity = Number(item.quantity);
+        const unitPrice = item.unitPrice === "" || item.unitPrice == null ? null : Number(item.unitPrice);
+        if (!String(item.title || "").trim() || !Number.isInteger(quantity) || quantity < 1 || quantity > 100000)
+          throw new Error("每条商品明细都需要名称和有效的正整数数量。");
+        if (unitPrice !== null && (!Number.isFinite(unitPrice) || unitPrice < 0)) throw new Error("商品单价不能为负数。");
+        return { ...item, title: String(item.title).trim(), quantity, unitPrice };
+      });
+      values.product = values.items.map((i) => i.title).join(" / ");
+      values.sku = values.items.map((i) => i.sku || "").filter(Boolean).join(" / ");
+      values.quantity = values.items.reduce((sum, i) => sum + i.quantity, 0);
+    }
+    if (values.amount == null || values.amount === "") throw new Error("请填写订单总额。");
+    for (const key of ["store", "externalId"]) values[key] = String(values[key] || "").trim();
     const required = [
       "store",
       "recipient",
@@ -564,7 +589,7 @@ export class WorkspaceStore {
       throw new Error("订单金额不能小于零。");
     if (!/^[A-Za-z]{2}$/.test(values.country))
       throw new Error("国家使用两位代码，例如 US、GB。");
-    if (!["USD", "EUR", "GBP", "CNY", "JPY"].includes(values.currency))
+    if (!ORDER_CURRENCIES.includes(values.currency))
       throw new Error("请选择支持的币种。");
     if (
       !Number.isFinite(Number(values.weight || 0)) ||
@@ -597,7 +622,7 @@ export class WorkspaceStore {
         country: values.country.toUpperCase(),
         status: "待复核",
         number: old?.number || uid("ZY"),
-        synthetic: true,
+        synthetic: values.sourceType === "pdf" ? false : old?.synthetic ?? true,
         handler: this.actor,
         createdAt: old?.createdAt || now(),
         updatedAt: now(),
@@ -608,19 +633,32 @@ export class WorkspaceStore {
     });
     return nextId;
   }
-  review(id, skuCode) {
-    this.commit("确认复核", id, (d) => {
-      const o = d.orders.find((o) => o.id === id);
-      const sku = d.skus.find((s) => s.code === skuCode && s.enabled);
-      if (!o || o.status !== "待复核")
-        throw new Error("仅待复核订单可以确认。");
-      if (!sku) throw new Error("请选择已启用的 SKU。");
-      Object.assign(o, {
-        sku: sku.code,
-        weight: o.weight || Number(sku.weight) * o.quantity,
-        status: "待选物流",
-        updatedAt: now(),
-      });
+  applyReview(d, id, skuCodes) {
+    const o = d.orders.find((o) => o.id === id);
+    if (!o || o.status !== "待复核") throw new Error("仅待复核订单可以确认。");
+    const items = o.items?.length ? o.items : [{ quantity: o.quantity, sku: o.sku }];
+    const codes = Array.isArray(skuCodes) ? skuCodes : [skuCodes];
+    if (codes.length !== items.length) throw new Error("请逐项绑定每件商品的 SKU。");
+    let weight = 0;
+    const mapped = items.map((item, index) => {
+      const sku = d.skus.find((s) => s.enabled && s.code === codes[index]);
+      if (!sku) throw new Error(`第 ${index + 1} 条商品请选择已启用的 SKU。`);
+      weight += Number(sku.weight) * item.quantity;
+      return { ...item, sku: sku.code };
+    });
+    if (o.items?.length) o.items = mapped;
+    Object.assign(o, { sku: mapped.map((i) => i.sku).join(" / "), weight: o.weight || weight,
+      status: "待选物流", updatedAt: now() });
+  }
+  review(id, skuCodes) {
+    this.commit("确认复核", id, (d) => this.applyReview(d, id, skuCodes));
+  }
+  reviewOrders(ids) {
+    this.commit("批量复核", `${ids.length} 笔订单`, (d) => {
+      for (const id of ids) {
+        const o = d.orders.find((o) => o.id === id);
+        this.applyReview(d, id, o?.items?.length ? o.items.map((i) => i.sku) : o?.sku);
+      }
     });
   }
   createShipment(orderId, values) {

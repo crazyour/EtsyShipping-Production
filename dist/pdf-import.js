@@ -1,0 +1,149 @@
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const button = (label, action, id, primary = false) => `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="pdf-${action}" data-id="${esc(id)}">${esc(label)}</button>`;
+
+export function orderItems(order) {
+  return order.items?.length ? order.items : [{ title: order.product, sku: order.sku || "", platformSku: order.sku || "",
+    variation: order.variation || "", quantity: order.quantity, unitPrice: null }];
+}
+
+export function draftFromExtraction(order, source, imageFiles) {
+  const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: "",
+    quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "",
+    imageFileId: imageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
+  return { ...order, items, product: items.map((i) => i.title).join(" / "), sku: "", variation: "",
+    quantity: items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0), weight: 0,
+    notes: order.notes || "", sourceType: "pdf", synthetic: false, source,
+    attachments: [{ id: source.fileId, name: source.name, kind: "订单 PDF" },
+      ...items.filter((i) => i.imageFileId).map((i) => ({ id: i.imageFileId, name: i.platformSku || i.title, kind: "商品图片" }))] };
+}
+
+export class PdfImportUI {
+  constructor(ui) { this.ui = ui; this.jobs = []; this.busy = false; this.preparing = false; this.generation = 0; this.controller = null; this.error = ""; }
+  reset() { this.controller?.abort(); this.generation++; this.jobs = []; this.busy = false; this.preparing = false; this.error = ""; }
+  render() {
+    return this.ui.heading("上传 PDF", "上传订单文件，自动提取后逐笔核对并保存。", button("手工录入", "manual", "")) +
+      (this.error ? `<p class="form-error" role="alert">${esc(this.error)}</p>` : "") +
+      `<section class="section"><div class="pdf-dropzone" aria-busy="${this.busy}">
+        <div class="pdf-file-mark" aria-hidden="true">PDF</div><h2>把订单 PDF 拖到这里</h2>
+        <p>自动读取收件资料、商品明细和图片。支持一次选择多份文件。</p>
+        <label class="file-button ${this.busy ? "is-disabled" : ""}">选择 PDF 文件<input id="pdfFiles" type="file" accept=".pdf,application/pdf" multiple ${this.busy ? "disabled" : ""}></label>
+        <small>文字型 PDF · 每份最多 3 MB / 30 页 · 每批最多 10 份</small>
+        <p class="muted">自动整理订单资料；保存前请核对地址、商品和金额。</p>
+      </div></section>` +
+      (this.jobs.length ? `<section class="section"><div class="section-head"><h2>本次提取</h2><span role="status">${this.busy ? "正在依次处理文件…" : "请选择订单核对"}</span></div>
+        <div class="pdf-jobs">${this.jobs.map((job) => this.jobCard(job)).join("")}</div></section>` :
+        `<div class="pdf-guide"><p><strong>提取</strong><span>读取文字与商品图</span></p><p><strong>核对</strong><span>检查地址、数量、金额</span></p><p><strong>保存</strong><span>进入我的订单，继续处理</span></p></div>`);
+  }
+  jobCard(job) {
+    const status = { queued: "等待处理", extracting: "正在提取…", ready: "待核对", error: "提取未完成", duplicate: "已导入" }[job.status];
+    return `<article class="pdf-job"><header><strong>${esc(job.file.name)}</strong><span class="tag ${job.status === "error" ? "bad" : "warn"}">${status}</span></header>
+      ${job.error ? `<p class="form-error" role="alert">${esc(job.error)}</p>${button("重试", "retry", job.id)}` : ""}
+      ${job.status === "duplicate" ? '<p class="muted">此 PDF 已保存在当前工作区，未再次调用模型。</p>' : ""}
+      ${job.result ? `<p class="muted">${job.result.pageCount} 页 · ${job.result.orders.length} 笔订单${job.result.attempts.length > 1 ? " · 已完成一次备用模型复核" : ""}</p>
+        ${job.result.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join("")}
+        ${job.result.orders.map((order, index) => {
+          const issues = job.result.issues.filter((i) => i.orderIndex === index);
+          const image = job.result.images.find((i) => i.id === order.items[0]?.imageId);
+          const saved = job.saved?.has(index);
+          const duplicate = this.ui.data.orders.some((o) => o.store === order.store && o.externalId === order.externalId);
+          return `<div class="pdf-order-card">${image ? `<img src="${esc(image.dataUrl)}" alt="商品预览">` : '<div class="product-placeholder" aria-label="没有商品图片">暂无图片</div>'}
+            <div class="pdf-order-main"><strong>${esc(order.externalId || "订单号待补充")}</strong><span>${esc(order.store || "店铺待补充")} · ${esc(order.recipient || "收件人待补充")}</span>
+            <small>${esc(order.country || "国家待补充")} · ${order.items.length} 种商品 · ${order.items.reduce((sum, i) => sum+(i.quantity || 0), 0)} 件</small>
+            <span>${esc(order.currency || "")} ${esc(order.amount ?? "金额待补充")}</span>
+            ${issues.length ? `<span class="validation-label">${issues.length} 项待核对</span>` : '<small>未发现明显冲突，仍需核对原文</small>'}</div>
+            ${saved || duplicate ? '<span class="tag good">已保存</span>' : button("核对并保存", "review", `${job.id}:${index}`, true)}</div>`;
+        }).join("")}${!job.result.orders.length ? '<p class="notice">未找到可保存的订单，请使用手工录入。</p>' : ""}` : ""}</article>`;
+  }
+  refresh() { if (this.ui.page === "upload") this.ui.render(); }
+  async addFiles(files) {
+    if (this.busy || this.preparing) throw new Error("正在处理文件，请等待本批完成。");
+    if (!this.ui.apiAdmin) throw new Error("请使用站点管理员账号登录后上传 PDF。演练入口不调用付费 API。");
+    if (!files.length || files.length > 10) throw new Error("每批请选择 1–10 份 PDF。");
+    for (const file of files) {
+      if (!/\.pdf$/i.test(file.name) || !["", "application/pdf"].includes(file.type)) throw new Error("只支持 PDF 文件。");
+      if (!file.size || file.size > 3 * 1024 * 1024) throw new Error(`${file.name} 不能为空或超过 3 MB。`);
+    }
+    this.error = "";
+    const generation = this.generation;
+    this.preparing = true;
+    let status;
+    try { status = await this.ui.request("/api/bridge?route=pdf-status"); }
+    finally { if (generation === this.generation) this.preparing = false; }
+    if (generation !== this.generation) return;
+    if (!status.configured) throw new Error("GPT 尚未配置，请管理员设置 OPENAI_API_KEY 后重新部署。");
+    const jobs = files.map((file) => ({ id: crypto.randomUUID(), file, status: "queued", saved: new Set() }));
+    this.jobs.push(...jobs);
+    await this.run(jobs);
+  }
+  async run(jobs) {
+    if (this.busy) return;
+    this.busy = true;
+    const generation = this.generation;
+    try {
+      for (const job of jobs) {
+        if (generation !== this.generation) break;
+        job.error = "";
+        job.status = "extracting";
+        this.refresh();
+        try {
+          const bytes = await job.file.arrayBuffer();
+          const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+          if (generation !== this.generation) break;
+          // Only mark the entire PDF complete when all its extracted orders were saved.
+          const previous = this.ui.data.orders.filter((o) => o.source?.sha256 === hash);
+          if (previous.length && previous.length >= previous[0].source.orderCount) { job.status = "duplicate"; continue; }
+          this.controller = new AbortController();
+          const result = await this.ui.request("/api/pdf_extract", { method: "POST", body: job.file,
+            headers: { "Content-Type": "application/pdf" }, signal: this.controller.signal });
+          if (generation !== this.generation) break;
+          job.result = result;
+          job.status = "ready";
+        } catch (error) {
+          if (generation !== this.generation) break;
+          job.status = "error";
+          job.error = error.message;
+        } finally { this.refresh(); }
+      }
+    } finally {
+      if (generation === this.generation) { this.busy = false; this.controller = null; this.refresh(); }
+    }
+  }
+  async review(id) {
+    const [jobId, indexText] = id.split(":"), index = Number(indexText);
+    const job = this.jobs.find((j) => j.id === jobId);
+    if (!job?.result?.orders[index] || job.saved.has(index)) return;
+    if (!job.fileId) {
+      job.fileId = "PDF-" + crypto.randomUUID();
+      try { await this.ui.fileDb("put", { id: job.fileId, blob: job.file, name: job.file.name }); }
+      catch (error) { job.fileId = null; throw error; }
+    }
+    job.imageFiles ||= {};
+    for (const image of job.result.images) {
+      if (job.imageFiles[image.id]) continue;
+      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image.dataUrl)) continue;
+      const binary = Uint8Array.from(atob(image.dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
+      const fileId = "IMG-" + crypto.randomUUID();
+      await this.ui.fileDb("put", { id: fileId, blob: new Blob([binary], { type: "image/jpeg" }), name: `${image.id}.jpg` });
+      job.imageFiles[image.id] = fileId;
+    }
+    const source = { name: job.file.name, fileId: job.fileId, sha256: job.result.sha256,
+      pageCount: job.result.pageCount, orderCount: job.result.orders.length, extractedAt: new Date().toISOString(),
+      attempts: job.result.attempts, text: job.result.sourceText,
+      issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
+      imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id] })).filter((i) => i.fileId) };
+    const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles);
+    draft.items.forEach((item) => {
+      const matches = this.ui.data.skus.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
+      if (matches.length === 1) item.sku = matches[0].code;
+    });
+    this.ui.orderForm(null, draft, () => { job.saved.add(index); });
+  }
+  async action(action, id) {
+    if (action === "manual") this.ui.orderForm();
+    if (action === "review") await this.review(id);
+    if (action === "retry") {
+      const job = this.jobs.find((j) => j.id === id);
+      if (job && !this.busy) await this.run([job]);
+    }
+  }
+}
