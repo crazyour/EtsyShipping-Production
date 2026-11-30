@@ -658,6 +658,7 @@ export class WorkspaceUI {
   }
   async hydrateImages(root) {
     for (const image of root.querySelectorAll("img[data-image-file]")) {
+      if (!image.isConnected || image.src.startsWith("blob:")) continue;
       try {
         const file = await this.fileDb("get", image.dataset.imageFile);
         if (!file || !image.isConnected || image.src.startsWith("blob:")) continue;
@@ -852,7 +853,14 @@ export class WorkspaceUI {
     const shipment = this.data.shipments.find(
       (s) => s.orderId === orderId && s.status !== "已取消",
     );
-    const html = `<div id="printSheet" class="print-sheet"><div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${table(["SKU", "商品名称", "规格 / 定制", "数量"], orderItems(o).map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td>${esc(i.variation || "—")}</td><td>${i.quantity}</td></tr>`))}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p></div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p></div>`;
+    const items = orderItems(o);
+    const products = kind === "仓库拣货单"
+      ? `<section class="picking-products" aria-label="商品图片与拣货明细">${items.map((item, index) => `<article class="picking-product">
+          ${item.imageFileId ? `<img class="picking-image" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图">` : '<div class="picking-image picking-image-empty">暂无商品图片</div>'}
+          <div class="picking-product-info"><h3>${index + 1}. ${esc(item.title)}</h3><dl><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd><dt>规格 / 定制</dt><dd>${esc(item.variation || "—")}</dd><dt>数量</dt><dd class="picking-quantity">${item.quantity} 件</dd></dl></div>
+        </article>`).join("")}</section>`
+      : table(["SKU", "商品名称", "规格 / 定制", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td>${esc(i.variation || "—")}</td><td>${i.quantity}</td></tr>`));
+    const html = `<div id="printSheet" class="print-sheet"><div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p></div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p></div>`;
     const printMeta = `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;
     const printable = html.replace(
       '<p class="print-footer">',
@@ -870,17 +878,39 @@ export class WorkspaceUI {
       "确认已打印",
       true,
     );
-    queueMicrotask(() =>
-      this.dialog
-        .querySelector('[data-action="system-print"]')
-        ?.addEventListener("click", () => {
-          const area = document.querySelector("#printArea");
-          area.innerHTML = printable
-            .split('<div class="print-controls">')[0]
-            .replace('id="printSheet"', "");
+    queueMicrotask(() => {
+      const sheet = this.dialog.querySelector("#printSheet");
+      const button = this.dialog.querySelector('[data-action="system-print"]');
+      const area = document.querySelector("#printArea");
+      const previewImages = this.hydrateImages(sheet);
+      let printCopy;
+      const clearPrint = () => { if (printCopy && area.firstElementChild === printCopy) area.replaceChildren(); };
+      area.replaceChildren();
+      this.modalCleanup = clearPrint;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        button.textContent = "正在准备打印…";
+        try {
+          await previewImages;
+          await this.hydrateImages(sheet);
+          await Promise.all([...sheet.querySelectorAll("img")].map((image) => image.decode()));
+          if (!sheet.isConnected || !this.dialog.open) return;
+          const copy = sheet.cloneNode(true);
+          copy.removeAttribute("id");
+          printCopy = copy;
+          area.replaceChildren(copy);
+          await Promise.all([...copy.querySelectorAll("img")].map((image) => image.decode()));
+          if (!sheet.isConnected || !this.dialog.open) { clearPrint(); return; }
           window.print();
-        }),
-    );
+        } catch {
+          clearPrint();
+          if (sheet.isConnected) this.toast("商品图片暂未加载成功，请检查网络后重新点击打印。");
+        } finally {
+          button.disabled = false;
+          button.textContent = "打开系统打印";
+        }
+      });
+    });
   }
   tracking() {
     const rows = this.data.shipments.filter(
@@ -1185,13 +1215,14 @@ export class WorkspaceUI {
             field("code", "任务号或业务单号", "text", { required: true }),
           ]),
           async (v) => {
-            const t = this.data.tasks.find(
-              (t) =>
-                t.id === v.code.trim() ||
-                this.data.orders.find((o) => o.id === t.orderId)?.number ===
-                  v.code.trim(),
+            const code = v.code.trim();
+            const exact = this.data.tasks.find((t) => t.id === code);
+            const matches = exact ? [exact] : this.data.tasks.filter(
+              (t) => this.data.orders.find((o) => o.id === t.orderId)?.number === code,
             );
-            if (!t) throw new Error("未找到任务，请核对编号。");
+            if (!matches.length) throw new Error("未找到任务，请核对编号。");
+            if (matches.length > 1) throw new Error("该订单号对应多个仓库任务，请使用任务号查找。");
+            const [t] = matches;
             this.query = "";
             this.filter = "";
             this.selection = t.id;

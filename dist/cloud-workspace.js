@@ -19,8 +19,7 @@ export class CloudWorkspaceStore {
       if (this.pending) await this.sendPending();
       const result = await this.request(`/api/workspace?since=${this.loaded ? this.data.revision : -1}`);
       if (result.unchanged) return recovered;
-      memoryStore(result.data);
-      this.data = result.data;
+      this.data = memoryStore(result.data).data;
       this.loaded = true;
       return true;
     } finally { this.busy = false; }
@@ -36,8 +35,7 @@ export class CloudWorkspaceStore {
         if (attempt === 1) throw new Error("保存结果尚未确认，请联网后点击刷新核对。请勿重复新建订单。");
       }
     }
-    memoryStore(response.data);
-    this.data = response.data;
+    this.data = memoryStore(response.data).data;
     this.loaded = true;
     this.pending = null;
     return response.result;

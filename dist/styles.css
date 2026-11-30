@@ -1022,6 +1022,35 @@ dialog::backdrop {
 .print-sheet .detail-grid {
   grid-template-columns: 80px 1fr;
 }
+.picking-product {
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  padding: 20px 0;
+  border-top: 1px solid #cbd5e1;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.picking-image {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  height: 300px;
+  object-fit: contain;
+  border: 1px solid #dce4ef;
+  background: #fff;
+}
+.picking-image-empty {
+  display: grid;
+  place-items: center;
+  color: #526176;
+}
+.picking-product-info { min-width: 0; overflow-wrap: anywhere; }
+.picking-product-info h3 { margin: 0 0 18px; font-size: 18px; }
+.picking-product-info dl { display: grid; grid-template-columns: 85px minmax(0, 1fr); gap: 12px; margin: 0; }
+.picking-product-info dd { margin: 0; white-space: pre-wrap; }
+.picking-quantity { font-size: 22px; font-weight: 700; }
 .print-footer {
   margin-top: 32px;
 }
@@ -1248,6 +1277,8 @@ dialog::backdrop {
   .print-sheet th {
     padding: 5px;
   }
+  .picking-product { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .picking-image { justify-self: center; height: auto; aspect-ratio: 1; }
   .toast {
     bottom: 28px;
     font-size: 12px;
@@ -1265,6 +1296,7 @@ dialog::backdrop {
   }
 }
 @media print {
+  body { background: #fff; }
   body > * {
     display: none !important;
   }
@@ -1283,9 +1315,12 @@ dialog::backdrop {
   #printArea table {
     min-width: 0;
   }
-  .print-sheet {
-    break-inside: avoid;
-  }
+  .print-sheet { break-inside: auto; }
+  #printArea .picking-product { grid-template-columns: 72mm minmax(0, 1fr); gap: 6mm; padding: 5mm 0; }
+  #printArea .picking-image { width: 72mm; max-width: 100%; height: 72mm; }
+  #printArea .picking-product-info h3 { font-size: 13pt; }
+  #printArea .picking-product-info dl { font-size: 10pt; }
+  #printArea .picking-quantity { font-size: 16pt; }
   @page {
     size: A4;
     margin: 14mm;

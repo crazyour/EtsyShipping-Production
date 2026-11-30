@@ -5,7 +5,7 @@ import { sharedFixture, exampleOrder } from "./shared-fixture.mjs";
 import { emptyWorkspace, memoryStore } from "../dist/workspace-sharing.js";
 import { seedWorkspace } from "../dist/workspace-store.js";
 import { CloudWorkspaceStore } from "../dist/cloud-workspace.js";
-import { createWorkspaceService } from "../lib/shared-workspace.mjs";
+import { createWorkspaceService, workspacePrefix } from "../lib/shared-workspace.mjs";
 import handler from "../api/workspace.js";
 
 const operation = (action, args, revision = 0) => ({ action, args, revision, operationId: randomUUID() });
@@ -31,6 +31,28 @@ test("an operation retry is idempotent, and a conflicting reuse of its ID is rej
   await assert.rejects(service.mutate({ ...op, args: [{ ...exampleOrder, recipient: "Other" }] }, "admin"), { status: 409 });
   await service.mutate(operation("deleteOrder", [saved.result], 1), "admin");
   assert.equal((await service.mutate(op, "admin")).data.orders.length, 0, "an old retry must not resurrect a deleted order");
+});
+test("legacy PDF business numbers are normalized across cloud reads, retries and saves", async () => {
+  const { service, values } = sharedFixture();
+  const op = operation("saveOrder", [{ ...exampleOrder, externalId: "0012345678" }]);
+  const saved = await service.mutate(op, "admin");
+  assert.equal(saved.data.orders[0].number, "0012345678");
+  const key = `${workspacePrefix()}:data`, legacy = JSON.parse(values.get(key));
+  legacy.orders[0].number = "ZY-DE571906";
+  values.set(key, JSON.stringify(legacy));
+  const read = await service.read();
+  assert.equal(read.data.orders[0].number, "0012345678");
+  assert.equal(read.data.orders[0].id, saved.result);
+  assert.equal(read.data.revision, saved.data.revision, "reads do not create revisions");
+  assert.equal((await service.mutate(op, "admin")).data.orders[0].number, "0012345678");
+  const client = new CloudWorkspaceStore(async () => ({ data: structuredClone(legacy) }), "admin");
+  await client.refresh();
+  assert.equal(client.data.orders[0].number, "0012345678", "older server responses also normalize in the client");
+  await service.mutate(operation("review", [saved.result], read.data.revision), "admin");
+  const persisted = JSON.parse(values.get(key));
+  assert.equal(persisted.orders[0].number, "0012345678");
+  assert.equal(persisted.orders[0].status, "待选物流");
+  assert.equal(persisted.orders[0].id, saved.result);
 });
 test("files are immutable, missing attachments prevent saves, and shared files are deleted only with the last order", async () => {
   const f = sharedFixture(), { service } = f;

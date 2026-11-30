@@ -28,6 +28,12 @@ export const TASK_STATES = [
 export const now = () => new Date().toISOString();
 export const uid = (prefix) =>
   `${prefix}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+function syncPdfOrderNumbers(data) {
+  for (const order of data.orders) {
+    if (order.sourceType === "pdf" && typeof order.externalId === "string" && order.externalId.trim())
+      order.number = order.externalId.trim();
+  }
+}
 const field = (key, label, type = "text", options = {}) => ({
   key,
   label,
@@ -457,6 +463,7 @@ export class WorkspaceStore {
     const raw = storage.getItem(STORAGE_KEY);
     this.data = raw ? JSON.parse(raw) : seedWorkspace();
     this.validate(this.data);
+    syncPdfOrderNumbers(this.data);
   }
   validate(data) {
     if (
@@ -541,6 +548,7 @@ export class WorkspaceStore {
       throw new Error("其他标签页已更新数据，请刷新后再操作。");
     const draft = structuredClone(this.data);
     const result = fn(draft);
+    syncPdfOrderNumbers(draft);
     draft.audit.unshift({
       id: uid("LOG"),
       at: now(),

@@ -86,6 +86,7 @@ try {
   const order = (await shared.service.read()).data.orders.find((o) => o.externalId === "9990001234");
   assert.equal(order.quantity, 7); assert.equal(order.items.length, 2); assert.equal(order.synthetic, false);
   assert.equal(order.address2, "Unit 20");
+  assert.equal(order.number, "9990001234");
   assert.equal(order.giftMessage, giftMessage); assert.equal(order.isGift, false);
   await upload();
   await page.getByText("此 PDF 已保存在当前工作区，未再次调用模型。").waitFor();
@@ -140,6 +141,7 @@ try {
   await page.locator('[data-action="order"]').click();
   await page.locator('#workDialog [data-action="print-order"]').click();
   await page.locator("#printSheet").waitFor();
+  assert.match(await page.locator("#printSheet").innerText(), /业务单号：9990001234/);
   assert.equal(await page.locator("#printSheet .gift-message").textContent(), giftMessage);
   await close();
   await page.setViewportSize({ width: 1440, height: 1000 });
