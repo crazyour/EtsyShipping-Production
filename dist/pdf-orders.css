@@ -3,10 +3,6 @@
 .pdf-dropzone p { font-size: 1rem; line-height: 1.6; }
 .pdf-dropzone small { display: block; margin: 1rem 0; font-size: .875rem; color: #526176; }
 .pdf-file-mark { display: inline-flex; padding: .6rem .8rem; background: #e5efff; color: #245aa8; font-weight: 700; border-radius: 5px; }
-.pdf-guide { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
-.pdf-guide p { background: white; border: 1px solid #dce4ef; border-radius: 6px; padding: 1rem; margin: 0; }
-.pdf-guide strong, .pdf-guide span { display: block; font-size: .95rem; }
-.pdf-guide span { margin-top: .5rem; color: #58677b; }
 .pdf-jobs { padding: 1rem; display: grid; gap: 1rem; }
 .pdf-job { border: 1px solid #dce4ef; padding: 1rem; border-radius: 6px; min-width: 0; }
 .pdf-job > header { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
@@ -19,6 +15,10 @@
 .order-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 1rem; padding: 1rem; }
 .order-card { border: 1px solid #dce4ef; background: #fff; border-radius: 6px; min-width: 0; overflow: hidden; }
 .order-card > header, .order-card > footer { display: flex; justify-content: space-between; align-items: center; gap: .65rem; padding: .8rem 1rem; background: #f8fafc; }
+.order-card > footer { flex-wrap: wrap; }
+.order-card-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.action-button.danger { border-color: #e5b3b3; background: #fff; color: #b42318; }
+.action-button.danger:hover { border-color: #b42318; background: #fff1f0; }
 .order-card > header label { display: flex; align-items: center; gap: .5rem; min-width: 0; overflow-wrap: anywhere; }
 .order-card-body { display: flex; align-items: center; gap: .8rem; padding: 1rem; }
 .order-card-body > div:not(.product-placeholder) { display: grid; gap: .35rem; min-width: 0; overflow-wrap: anywhere; }
@@ -43,6 +43,7 @@
 .order-detail-section > p, .order-detail-section > .attachment-list, .order-detail-section > details { margin: 1rem; }
 .order-detail-section table { min-width: 760px; font-size: .875rem; }
 .order-detail-section table select { max-width: 210px; }
+.gift-message { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .address-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.1rem 1.5rem; margin: 0; padding: 1.5rem; }
 .address-grid > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: .5rem; font-size: .9rem; }
 .address-grid dt { color: #59687a; }
@@ -58,7 +59,6 @@
 dialog.wide { width: min(1100px, calc(100vw - 32px)); }
 @media (max-width: 650px) {
   .pdf-dropzone { margin: .65rem; padding: 1.5rem .75rem; }
-  .pdf-guide { grid-template-columns: 1fr; }
   .pdf-order-card { flex-wrap: wrap; gap: .75rem; }
   .pdf-order-card > button { width: 100%; }
   .order-detail-summary { grid-template-columns: repeat(2, 1fr); }

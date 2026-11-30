@@ -19,7 +19,7 @@ def order():
     return data
 
 
-def pdf_bytes():
+def pdf_bytes(gift_message=None):
     writer = PdfWriter()
     font = writer._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Font"),
         NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")}))
@@ -37,6 +37,8 @@ def pdf_bytes():
          "Tax USD 7.68", "Delivery fee USD 0.31", "Shipping total USD 0.00", "Order total USD 91.93"],
         ["Test Shop", "Order #9990001234", "Gift page", "Door bells Quantity: 4", "Temple bells Quantity: 3"],
     ]
+    if gift_message is not None:
+        lines[1].extend(["Gift message", *gift_message.splitlines()])
     for index, texts in enumerate(lines):
         page = writer.add_blank_page(width=612, height=792)
         page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}), NameObject("/XObject"): assets})

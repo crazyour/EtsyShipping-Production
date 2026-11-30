@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import handler from "../api/bridge.js";
+import workspaceHandler from "../api/workspace.js";
+import { sharedFixture, exampleOrder } from "./shared-fixture.mjs";
 import { adminSetup } from "../lib/admin-config.mjs";
 
 function fixture() {
@@ -11,6 +13,7 @@ function fixture() {
     SITE_SESSION_SECRET: Buffer.alloc(32, 7).toString("base64"), UPSTASH_REDIS_REST_URL: "https://test.upstash.io",
     UPSTASH_REDIS_REST_TOKEN: "test-redis-secret", SITE_PUBLIC_ORIGIN: "https://test.example", OPENAI_API_KEY: "test-openai-secret" });
   const originalFetch = globalThis.fetch, kv = new Map();
+  const shared = sharedFixture();
   let attempts = 0, unavailable = false;
   globalThis.fetch = async (url, options) => {
     if (String(url).startsWith("https://shipping.sunfacework.com")) return Response.json({ accessToken: "ordinary-user" });
@@ -18,7 +21,8 @@ function fixture() {
     if (unavailable) throw new Error("private error");
     const [cmd, ...args] = JSON.parse(options.body);
     let result;
-    if (cmd === "SET") { kv.set(args[0], args[1]); result = "OK"; }
+    if ((cmd === "GET" && args[0].startsWith("{")) || (cmd === "EVAL" && !args[0].includes("INCR"))) result = await shared.run([cmd, ...args]);
+    else if (cmd === "SET") { kv.set(args[0], args[1]); result = "OK"; }
     else if (cmd === "GET") result = kv.get(args[0]) || null;
     else if (cmd === "DEL") result = Number(kv.delete(args[0]));
     else if (cmd === "EVAL" && args[0].includes("INCR")) result = ++attempts;
@@ -26,10 +30,10 @@ function fixture() {
     return Response.json({ result });
   };
   async function call(route, { method = "GET", body, session = "", headers = {} } = {}) {
-    const request = Object.assign(Readable.from([]), { url: `/api/bridge?route=${route}`, method, body,
+    const request = Object.assign(Readable.from([]), { url: route.startsWith("/api/") ? route : `/api/bridge?route=${route}`, method, body,
       headers: { host: "test.example", origin: "https://test.example", "x-admin-action": "1", cookie: session, ...headers } });
     const result = {};
-    await handler(request, { writeHead(status, headers) { Object.assign(result, { status, headers }); }, end(value) { result.data = JSON.parse(value); } });
+    await (route.startsWith("/api/workspace") ? workspaceHandler : handler)(request, { writeHead(status, headers) { Object.assign(result, { status, headers }); }, end(value) { result.data = JSON.parse(value); } });
     return result;
   }
   return { call, kv, login: () => call("login", { method: "POST", body: { userName: "admin", password: process.env.SITE_ADMIN_PASSWORD } }),
@@ -88,5 +92,28 @@ test("login rate limits persist; optional legacy session secret remains compatib
     assert.equal((await f.login()).status, 429);
     delete process.env.ETSY_CONFIG_ENCRYPTION_KEY;
     assert.equal(adminSetup().ready, false);
+  } finally { f.restore(); }
+});
+
+
+test("shared workspace uses the existing admin session for records and files across devices", async () => {
+  const f = fixture();
+  try {
+    const first = sessionOf(await f.login()), second = sessionOf(await f.login());
+    const upload = await f.call("/api/workspace?file=1", { method: "POST", session: first,
+      body: { id: "PDF-auth", name: "test.pdf", base64: Buffer.from("%PDF-test").toString("base64") } });
+    assert.equal(upload.status, 200);
+    const body = { action: "saveOrder", args: [{ ...exampleOrder, source: { fileId: "PDF-auth" } }], revision: 0, operationId: "auth-operation" };
+    assert.equal((await f.call("/api/workspace", { method: "POST", session: first, body })).status, 200);
+    const read = await f.call("/api/workspace", { session: second });
+    assert.equal(read.status, 200); assert.equal(read.data.data.orders.length, 1);
+    assert.equal((await f.call("/api/workspace?file=PDF-auth", { session: second })).data.base64, Buffer.from("%PDF-test").toString("base64"));
+    assert.equal((await f.call("/api/workspace", { method: "POST", session: second, body, headers: { origin: "https://evil.example" } })).status, 403);
+    await f.call("admin-logout", { method: "POST", session: first });
+    assert.equal((await f.call("/api/workspace", { session: first })).status, 403);
+    assert.equal((await f.call("/api/workspace", { session: second })).status, 200);
+    f.outage();
+    const result = await f.call("/api/workspace", { session: second });
+    assert.equal(result.status, 503); assert.doesNotMatch(JSON.stringify(result), /private error|test-redis-secret/);
   } finally { f.restore(); }
 });

@@ -80,6 +80,7 @@ function clearSession() {
   state.apiAdmin = false;
   state.apiAdminNotice = "";
   if (state.workspace) {
+    state.workspace.stopSync();
     state.workspace.apiAdmin = false;
     state.workspace.apiAdminNotice = "";
     state.workspace.pdf.reset();
@@ -97,7 +98,7 @@ function clearSession() {
   ])
     sessionStorage.removeItem(k);
 }
-function enterApp(mode, user) {
+async function enterApp(mode, user) {
   state.mode = mode;
   state.user = user;
   $("#loginView").hidden = true;
@@ -108,10 +109,6 @@ function enterApp(mode, user) {
     mode === "demo" ? (state.apiAdmin ? "站点管理员" : "网页演练管理员") : "生产账号 · 只读";
   $("#environmentLabel").textContent =
     mode === "demo" ? "WEB WORKSPACE" : "PRODUCTION";
-  $("#modeNotice").textContent =
-    mode === "demo"
-      ? "订单、PDF 与商品图保存在当前浏览器；物流制单仍为演练，不会自动寄递"
-      : "生产账号 · 原服务器数据；网页新增写入流程请在演练工作区使用";
   if (mode === "demo") {
     try {
       if (!state.workspace)
@@ -127,11 +124,11 @@ function enterApp(mode, user) {
       state.workspace.actor = user;
       state.workspace.apiAdmin = state.apiAdmin;
       state.workspace.apiAdminNotice = state.apiAdminNotice;
-      state.workspace.store.actor = user;
+      await state.workspace.connect();
     } catch (e) {
       toast(e.message);
       $("#pageContent").innerHTML =
-        `<div class="empty-state"><h2>无法读取本地工作区</h2><p>${esc(e.message)}</p></div>`;
+        `<div class="empty-state"><h2>无法读取工作区</h2><p>${esc(e.message)}</p></div>`;
       return;
     }
   }
@@ -186,6 +183,7 @@ async function login(e) {
       // Authority comes only from the server-issued HttpOnly session, never local roles.
       state.apiAdmin = data.apiAdmin === true;
       state.apiAdminNotice = data.apiAdminNotice || "";
+      if (!state.apiAdmin) throw new Error(state.apiAdminNotice || "共享工作区尚未配置，请联系维护人员。");
       enterApp("demo", pick(data, "userName") || userName);
       return;
     }
@@ -339,10 +337,9 @@ $("#refreshButton").addEventListener("click", async () => {
   if (state.mode === "live") loadLive();
   else {
     try {
-      const { WorkspaceStore } = await import("./workspace-store.js");
-      state.workspace.store = new WorkspaceStore(localStorage, state.user);
-      state.workspace.render();
-      toast("已刷新本地工作区");
+      if (state.workspace.apiAdmin) await state.workspace.refreshShared();
+      else await state.workspace.connect();
+      if (state.workspace.ready) toast(state.workspace.apiAdmin ? "已刷新共享工作区" : "已刷新本机演练工作区");
     } catch (e) {
       toast(e.message);
     }
@@ -387,7 +384,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("storage", (e) => {
-  if (e.key === "etsyshipping.workspace.v1" && !$("#appView").hidden)
+  if (e.key === "etsyshipping.workspace.v1" && !state.apiAdmin && !$("#appView").hidden)
     toast("其他标签页已更新工作区，请点击刷新");
 });
 checkServer();

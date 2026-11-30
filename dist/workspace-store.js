@@ -1,4 +1,12 @@
 export const STORAGE_KEY = "etsyshipping.workspace.v1";
+export function orderFileIds(order) {
+  return [...new Set([
+    order.source?.fileId,
+    ...(order.attachments || []).map((file) => file.id),
+    ...(order.items || []).map((item) => item.imageFileId),
+    ...(order.source?.imageChoices || []).map((image) => image.fileId),
+  ].filter(Boolean))];
+}
 export const ORDER_CURRENCIES = typeof Intl.supportedValuesOf === "function"
   ? Intl.supportedValuesOf("currency")
   : ["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", "NZD", "CHF", "HKD", "SGD"];
@@ -612,9 +620,13 @@ export class WorkspaceStore {
         )
       )
         throw new Error("同一店铺已存在该平台订单号。");
+      const giftMessage = values.giftMessage === undefined ? old?.giftMessage ?? "" : values.giftMessage ?? "";
+      if (typeof giftMessage !== "string" || giftMessage.length > 8000)
+        throw new Error("Gift message（礼品留言）必须是文字，且不能超过 8000 个字符。");
       const order = {
         ...old,
         ...values,
+        giftMessage,
         id: nextId,
         quantity: Number(values.quantity),
         amount: Number(values.amount),
@@ -637,17 +649,20 @@ export class WorkspaceStore {
     const o = d.orders.find((o) => o.id === id);
     if (!o || o.status !== "待复核") throw new Error("仅待复核订单可以确认。");
     const items = o.items?.length ? o.items : [{ quantity: o.quantity, sku: o.sku }];
-    const codes = Array.isArray(skuCodes) ? skuCodes : [skuCodes];
-    if (codes.length !== items.length) throw new Error("请逐项绑定每件商品的 SKU。");
+    const codes = skuCodes == null ? items.map((item) => item.sku || "") : Array.isArray(skuCodes) ? skuCodes : [skuCodes];
+    if (codes.length !== items.length) throw new Error("商品明细数量不一致，请重新打开订单核对。");
     let weight = 0;
+    let completeWeight = true;
     const mapped = items.map((item, index) => {
-      const sku = d.skus.find((s) => s.enabled && s.code === codes[index]);
-      if (!sku) throw new Error(`第 ${index + 1} 条商品请选择已启用的 SKU。`);
-      weight += Number(sku.weight) * item.quantity;
-      return { ...item, sku: sku.code };
+      const code = codes[index] ?? "";
+      if (typeof code !== "string" || code.length > 2000) throw new Error(`第 ${index + 1} 条商品的 SKU 格式无效。`);
+      const sku = d.skus.find((s) => s.enabled && s.code === code);
+      if (sku && Number.isFinite(Number(sku.weight)) && Number(sku.weight) > 0) weight += Number(sku.weight) * item.quantity;
+      else completeWeight = false;
+      return { ...item, sku: code };
     });
     if (o.items?.length) o.items = mapped;
-    Object.assign(o, { sku: mapped.map((i) => i.sku).join(" / "), weight: o.weight || weight,
+    Object.assign(o, { sku: mapped.map((i) => i.sku).filter(Boolean).join(" / "), weight: o.weight || (completeWeight ? weight : 0),
       status: "待选物流", updatedAt: now() });
   }
   review(id, skuCodes) {
@@ -882,6 +897,33 @@ export class WorkspaceStore {
       const row = d[key]?.find((r) => r.id === id);
       if (!row) throw new Error("资料不存在。");
       row.enabled = !row.enabled;
+    });
+  }
+  saveSettings(values) {
+    this.commit("保存打印偏好", "打印设置", (d) => {
+      d.settings.printer = String(values.printer || "").slice(0, 200);
+      if (!["A4", "100×150mm", "100×100mm"].includes(values.paper)) throw new Error("纸张设置无效。");
+      d.settings.paper = values.paper;
+    });
+  }
+  importPrices(rows) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 500) throw new Error("请导入 1–500 行记录。");
+    const memory = { value: JSON.stringify(this.data), getItem() { return this.value; }, setItem(_key, value) { this.value = value; } };
+    const sandbox = new WorkspaceStore(memory, this.actor);
+    for (const row of rows) sandbox.saveCatalog("prices", row);
+    this.commit("批量 CSV 导入", `${rows.length} 条价格`, (d) => { d.prices = sandbox.data.prices; });
+  }
+  deleteOrder(id) {
+    return this.commit("删除订单", id, (d) => {
+      const order = d.orders.find((o) => o.id === id);
+      if (!order) throw new Error("订单不存在或已经删除。");
+      const shipmentIds = new Set(d.shipments.filter((s) => s.orderId === id).map((s) => s.id));
+      d.orders = d.orders.filter((o) => o.id !== id);
+      d.shipments = d.shipments.filter((s) => s.orderId !== id);
+      for (const key of ["tasks", "returns"])
+        d[key] = d[key].filter((row) => row.orderId !== id && !shipmentIds.has(row.shipmentId));
+      const retainedFiles = new Set(d.orders.flatMap(orderFileIds));
+      return { order, unusedFileIds: orderFileIds(order).filter((fileId) => !retainedFiles.has(fileId)) };
     });
   }
   archiveOrder(id, reason) {

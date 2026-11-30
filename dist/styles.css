@@ -275,13 +275,6 @@ small {
   background: white;
   border-bottom: 1px solid var(--line);
 }
-.mode-notice {
-  padding: 7px 26px;
-  border-bottom: 1px solid #bfdbfe;
-  background: #eff6ff;
-  color: #1e40af;
-  font-size: 11px;
-}
 .page-content {
   padding: 23px 26px 44px;
   outline: none;
@@ -1057,8 +1050,7 @@ dialog::backdrop {
   .page-content {
     padding: 20px 18px 36px;
   }
-  .workspace-bar,
-  .mode-notice {
+  .workspace-bar {
     padding-left: 18px;
     padding-right: 18px;
   }
@@ -1152,10 +1144,6 @@ dialog::backdrop {
   }
   .workspace-bar {
     padding: 8px 12px;
-  }
-  .mode-notice {
-    padding: 7px 12px;
-    font-size: 10px;
   }
   .page-heading {
     display: block;

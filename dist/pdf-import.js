@@ -6,11 +6,16 @@ export function orderItems(order) {
     variation: order.variation || "", quantity: order.quantity, unitPrice: null }];
 }
 
-export function draftFromExtraction(order, source, imageFiles) {
-  const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: "",
+export function draftFromExtraction(order, source, imageFiles, skuCatalog = []) {
+  const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
     quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "",
     imageFileId: imageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
-  return { ...order, items, product: items.map((i) => i.title).join(" / "), sku: "", variation: "",
+  for (const item of items) {
+    if (!item.platformSku.trim()) continue;
+    const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
+    if (matches.length === 1) item.sku = matches[0].code;
+  }
+  return { ...order, items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
     quantity: items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0), weight: 0,
     notes: order.notes || "", sourceType: "pdf", synthetic: false, source,
     attachments: [{ id: source.fileId, name: source.name, kind: "订单 PDF" },
@@ -18,8 +23,8 @@ export function draftFromExtraction(order, source, imageFiles) {
 }
 
 export class PdfImportUI {
-  constructor(ui) { this.ui = ui; this.jobs = []; this.busy = false; this.preparing = false; this.generation = 0; this.controller = null; this.error = ""; }
-  reset() { this.controller?.abort(); this.generation++; this.jobs = []; this.busy = false; this.preparing = false; this.error = ""; }
+  constructor(ui) { this.ui = ui; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.generation = 0; this.controller = null; this.error = ""; }
+  reset() { this.controller?.abort(); this.generation++; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.error = ""; }
   render() {
     return this.ui.heading("上传 PDF", "上传订单文件，自动提取后逐笔核对并保存。", button("手工录入", "manual", "")) +
       (this.error ? `<p class="form-error" role="alert">${esc(this.error)}</p>` : "") +
@@ -31,8 +36,7 @@ export class PdfImportUI {
         <p class="muted">自动整理订单资料；保存前请核对地址、商品和金额。</p>
       </div></section>` +
       (this.jobs.length ? `<section class="section"><div class="section-head"><h2>本次提取</h2><span role="status">${this.busy ? "正在依次处理文件…" : "请选择订单核对"}</span></div>
-        <div class="pdf-jobs">${this.jobs.map((job) => this.jobCard(job)).join("")}</div></section>` :
-        `<div class="pdf-guide"><p><strong>提取</strong><span>读取文字与商品图</span></p><p><strong>核对</strong><span>检查地址、数量、金额</span></p><p><strong>保存</strong><span>进入我的订单，继续处理</span></p></div>`);
+        <div class="pdf-jobs">${this.jobs.map((job) => this.jobCard(job)).join("")}</div></section>` : "");
   }
   jobCard(job) {
     const status = { queued: "等待处理", extracting: "正在提取…", ready: "待核对", error: "提取未完成", duplicate: "已导入" }[job.status];
@@ -71,7 +75,7 @@ export class PdfImportUI {
     finally { if (generation === this.generation) this.preparing = false; }
     if (generation !== this.generation) return;
     if (!status.configured) throw new Error("GPT 尚未配置，请管理员设置 OPENAI_API_KEY 后重新部署。");
-    const jobs = files.map((file) => ({ id: crypto.randomUUID(), file, status: "queued", saved: new Set() }));
+    const jobs = files.map((file) => ({ id: crypto.randomUUID(), file, status: "queued", saved: new Map() }));
     this.jobs.push(...jobs);
     await this.run(jobs);
   }
@@ -89,6 +93,7 @@ export class PdfImportUI {
           const bytes = await job.file.arrayBuffer();
           const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
           if (generation !== this.generation) break;
+          job.sha256 = hash;
           // Only mark the entire PDF complete when all its extracted orders were saved.
           const previous = this.ui.data.orders.filter((o) => o.source?.sha256 === hash);
           if (previous.length && previous.length >= previous[0].source.orderCount) { job.status = "duplicate"; continue; }
@@ -109,34 +114,48 @@ export class PdfImportUI {
     }
   }
   async review(id) {
-    const [jobId, indexText] = id.split(":"), index = Number(indexText);
-    const job = this.jobs.find((j) => j.id === jobId);
-    if (!job?.result?.orders[index] || job.saved.has(index)) return;
-    if (!job.fileId) {
-      job.fileId = "PDF-" + crypto.randomUUID();
-      try { await this.ui.fileDb("put", { id: job.fileId, blob: job.file, name: job.file.name }); }
-      catch (error) { job.fileId = null; throw error; }
+    if (this.reviewing) return;
+    this.reviewing = true;
+    const generation = this.generation;
+    try {
+      const [jobId, indexText] = id.split(":"), index = Number(indexText);
+      const job = this.jobs.find((j) => j.id === jobId);
+      if (!job?.result?.orders[index] || job.saved.has(index)) return;
+      if (!job.fileId) {
+        job.fileId = "PDF-" + crypto.randomUUID();
+        try { await this.ui.fileDb("put", { id: job.fileId, blob: job.file, name: job.file.name }); }
+        catch (error) { job.fileId = null; throw error; }
+        if (generation !== this.generation) return;
+      }
+      job.imageFiles ||= {};
+      for (const image of job.result.images) {
+        if (job.imageFiles[image.id]) continue;
+        if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image.dataUrl)) continue;
+        const binary = Uint8Array.from(atob(image.dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
+        const fileId = "IMG-" + crypto.randomUUID();
+        await this.ui.fileDb("put", { id: fileId, blob: new Blob([binary], { type: "image/jpeg" }), name: `${image.id}.jpg` });
+        if (generation !== this.generation) return;
+        job.imageFiles[image.id] = fileId;
+      }
+      const source = { name: job.file.name, fileId: job.fileId, sha256: job.result.sha256,
+        pageCount: job.result.pageCount, orderCount: job.result.orders.length, extractedAt: new Date().toISOString(),
+        attempts: job.result.attempts, text: job.result.sourceText,
+        issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
+        imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id] })).filter((i) => i.fileId) };
+      const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus);
+      if (generation !== this.generation) return;
+      this.ui.orderForm(null, draft, (savedId) => { job.saved.set(index, savedId); });
+    } finally { if (generation === this.generation) this.reviewing = false; }
+  }
+  forgetOrder(order, unusedFileIds) {
+    const removed = new Set(unusedFileIds);
+    this.jobs = this.jobs.filter((job) => !(job.status === "duplicate" && job.sha256 === order.source?.sha256));
+    for (const job of this.jobs) {
+      for (const [index, savedId] of job.saved) if (savedId === order.id) job.saved.delete(index);
+      if (removed.has(job.fileId)) delete job.fileId;
+      for (const [imageId, fileId] of Object.entries(job.imageFiles || {}))
+        if (removed.has(fileId)) delete job.imageFiles[imageId];
     }
-    job.imageFiles ||= {};
-    for (const image of job.result.images) {
-      if (job.imageFiles[image.id]) continue;
-      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image.dataUrl)) continue;
-      const binary = Uint8Array.from(atob(image.dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
-      const fileId = "IMG-" + crypto.randomUUID();
-      await this.ui.fileDb("put", { id: fileId, blob: new Blob([binary], { type: "image/jpeg" }), name: `${image.id}.jpg` });
-      job.imageFiles[image.id] = fileId;
-    }
-    const source = { name: job.file.name, fileId: job.fileId, sha256: job.result.sha256,
-      pageCount: job.result.pageCount, orderCount: job.result.orders.length, extractedAt: new Date().toISOString(),
-      attempts: job.result.attempts, text: job.result.sourceText,
-      issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
-      imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id] })).filter((i) => i.fileId) };
-    const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles);
-    draft.items.forEach((item) => {
-      const matches = this.ui.data.skus.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
-      if (matches.length === 1) item.sku = matches[0].code;
-    });
-    this.ui.orderForm(null, draft, () => { job.saved.add(index); });
   }
   async action(action, id) {
     if (action === "manual") this.ui.orderForm();

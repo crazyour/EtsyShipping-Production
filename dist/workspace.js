@@ -1,5 +1,6 @@
 import {
   WorkspaceStore,
+  orderFileIds,
   catalogs,
   ORDER_STATES,
   ORDER_CURRENCIES,
@@ -9,6 +10,7 @@ import {
   now,
   uid,
 } from "./workspace-store.js";
+import { CloudWorkspaceStore } from "./cloud-workspace.js";
 import { PdfImportUI, orderItems } from "./pdf-import.js";
 
 export const pages = {
@@ -44,6 +46,7 @@ const tag = (v) =>
   `<span class="tag ${/异常|取消|失败|停用/.test(v) ? "bad" : /完成|签收|发货|启用|回填$/.test(v) && !v.startsWith("待") ? "good" : "warn"}">${esc(v || "未设置")}</span>`;
 const btn = (label, action, id = "", primary = false) =>
   `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
+const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
 const empty = (
   message = "没有符合条件的记录",
   detail = "调整筛选条件，或使用上方按钮创建记录。",
@@ -67,7 +70,7 @@ const options = (list, value) =>
     })
     .join("");
 function fields(definitions, values = {}) {
-  return `<div class="form-grid">${definitions.map((f) => `<div class="form-field ${f.type === "textarea" ? "span-2" : ""}"><label for="field-${f.key}">${esc(f.label)}${f.required ? ' <span aria-hidden="true">*</span>' : ""}</label>${f.type === "select" ? `<select id="field-${f.key}" name="${f.key}" ${f.required ? "required" : ""}>${options(f.options, values[f.key])}</select>` : f.type === "textarea" ? `<textarea id="field-${f.key}" name="${f.key}" rows="3" ${f.required ? "required" : ""} maxlength="4000">${esc(values[f.key])}</textarea>` : `<input id="field-${f.key}" name="${f.key}" type="${f.type}" value="${esc(values[f.key])}" ${f.required ? "required" : ""} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.type === "number" ? 'step="any"' : ""} maxlength="500">`}</div>`).join("")}</div>`;
+  return `<div class="form-grid">${definitions.map((f) => `<div class="form-field ${f.type === "textarea" ? "span-2" : ""}"><label for="field-${f.key}">${esc(f.label)}${f.required ? ' <span aria-hidden="true">*</span>' : ""}</label>${f.type === "select" ? `<select id="field-${f.key}" name="${f.key}" ${f.required ? "required" : ""}>${options(f.options, values[f.key])}</select>` : f.type === "textarea" ? `<textarea id="field-${f.key}" name="${f.key}" rows="3" ${f.required ? "required" : ""} maxlength="${f.maxLength ?? 4000}">${esc(values[f.key])}</textarea>` : `<input id="field-${f.key}" name="${f.key}" type="${f.type}" value="${esc(values[f.key])}" ${f.required ? "required" : ""} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.type === "number" ? 'step="any"' : ""} maxlength="500">`}</div>`).join("")}</div>`;
 }
 function download(name, content, type = "text/plain;charset=utf-8") {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -90,7 +93,9 @@ export class WorkspaceUI {
     this.request = request;
     this.meta = meta;
     this.mode = mode;
-    this.store = new WorkspaceStore(localStorage, actor);
+    this.store = apiAdmin ? new CloudWorkspaceStore(request, actor) : new WorkspaceStore(localStorage, actor);
+    this.ready = !apiAdmin;
+    this.active = true;
     this.page = "dashboard";
     this.tab = "stores";
     this.selection = "";
@@ -109,6 +114,7 @@ export class WorkspaceUI {
     };
     this.root.addEventListener("click", this.clickHandler);
     this.root.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button, input, select, a")) return;
       const row = e.target.closest("[data-order]");
       if (row) this.orderDetail(row.dataset.order);
     });
@@ -148,7 +154,76 @@ export class WorkspaceUI {
     });
     this.root.addEventListener("drop", this.dropHandler);
   }
+  async connect() {
+    this.stopSync();
+    const generation = this.generation;
+    this.active = true;
+    this.ready = false;
+    this.loadError = "";
+    this.syncError = "";
+    this.migrationNotice = "";
+    this.migrationError = false;
+    this.store = this.apiAdmin ? new CloudWorkspaceStore(this.request, this.actor) : new WorkspaceStore(localStorage, this.actor);
+    this.render();
+    try {
+      if (this.store.cloud) {
+        await this.store.refresh();
+        if (generation !== this.generation) return;
+        await this.migrateBrowser();
+      }
+      if (generation !== this.generation) return;
+      this.ready = true;
+      this.render();
+      if (this.store.cloud) this.syncTimer = setInterval(() => {
+        if (!document.hidden && !this.dialog.open && !this.store.busy) this.refreshShared().catch(() => {});
+      }, 30000);
+    } catch (e) {
+      if (generation !== this.generation) return;
+      this.loadError = e.message;
+      this.render();
+    }
+  }
+  stopSync() {
+    clearInterval(this.syncTimer);
+    this.generation = (this.generation || 0) + 1;
+    this.active = false;
+  }
+  async migrateBrowser() {
+    try {
+      this.migrationNotice = await this.store.migrateBrowser(localStorage, (id) => this.localFileDb("get", id));
+      this.migrationError = false;
+    } catch (e) {
+      this.migrationNotice = `旧浏览器订单暂未迁入：${e.message} 本地原数据仍然保留，可稍后重试。`;
+      this.migrationError = true;
+    }
+  }
+  async refreshShared() {
+    if (!this.active) return;
+    if (!this.ready) return this.connect();
+    if (this.dialog.open) throw new Error("请先关闭当前表单，再刷新并核对最新订单。");
+    const generation = this.generation;
+    const previousOrders = this.data.orders;
+    try {
+      const changed = await this.store.refresh();
+      if (generation !== this.generation) return;
+      if (changed) {
+        const remaining = new Set(this.data.orders.map((o) => o.id));
+        const files = new Set(this.data.orders.flatMap(orderFileIds));
+        for (const order of previousOrders) if (!remaining.has(order.id))
+          this.pdf.forgetOrder(order, orderFileIds(order).filter((id) => !files.has(id)));
+      }
+      const hadError = this.syncError;
+      this.syncError = "";
+      if (changed || hadError) this.render();
+    } catch (e) {
+      if (generation !== this.generation) return;
+      this.syncError = e.message;
+      this.render();
+      throw e;
+    }
+  }
   destroy() {
+    this.stopSync();
     this.root.removeEventListener("click", this.clickHandler);
     this.imageUrls.forEach(URL.revokeObjectURL);
     this.pdf.reset();
@@ -187,6 +262,12 @@ export class WorkspaceUI {
     this.render();
   }
   render() {
+    if (!this.active) return;
+    if (!this.ready) {
+      this.root.innerHTML = `<div class="empty-state"><h2>${this.loadError ? "共享订单加载失败" : "正在加载共享订单"}</h2><p>${esc(this.loadError || "正在连接云端，并检查本浏览器是否有旧订单需要迁入…")}</p>${this.loadError ? btn("重新连接", "retry-cloud") : ""}</div>`;
+      document.querySelector("#recordStatus").textContent = this.loadError ? "尚未连接共享工作区" : "正在同步…";
+      return;
+    }
     const renderers = {
       dashboard: () => this.dashboard(),
       upload: () => this.upload(),
@@ -199,7 +280,7 @@ export class WorkspaceUI {
       settings: () => this.settings(),
     };
     this.releaseImages(this.root);
-    this.root.innerHTML = (renderers[this.page] || renderers.dashboard)();
+    this.root.innerHTML = `${this.syncError ? `<p class="notice" role="alert">云端同步中断：${esc(this.syncError)} 当前显示的是上次读取的数据。</p>` : ""}${this.migrationNotice ? `<div class="notice" role="status">${esc(this.migrationNotice)} ${this.migrationError ? btn("重试迁入旧订单", "retry-migration") : ""}</div>` : ""}` + (renderers[this.page] || renderers.dashboard)();
     this.hydrateImages(this.root);
     document.querySelectorAll("[data-page]").forEach((b) => {
       b.classList.toggle("active", b.dataset.page === this.page);
@@ -209,9 +290,10 @@ export class WorkspaceUI {
     document.querySelector("#workspaceTitle").textContent =
       pages[this.page] || "工作台";
     document.querySelector("#recordStatus").textContent =
-      `${this.data.orders.filter((o) => !o.archived).length} 笔订单 · 最近保存 ${date(this.data.audit[0]?.at)}`;
+      `${this.store.cloud ? "云端共享 · " : "本机演练 · "}${this.data.orders.filter((o) => !o.archived).length} 笔订单 · 最近保存 ${date(this.data.audit[0]?.at)}`;
   }
   dialogForm(title, body, onSubmit, submit = "保存", wide = false) {
+    const openedRevision = this.store.data.revision;
     this.lastFocus = document.activeElement;
     if (this.dialog.open) {
       this.dialog.close();
@@ -230,6 +312,7 @@ export class WorkspaceUI {
         const button = form.querySelector("[type=submit]");
         button.disabled = true;
         try {
+          if (this.store.cloud && openedRevision !== this.store.data.revision) throw new Error("共享数据已更新，请关闭表单并重新打开，核对后再保存。");
           const values = Object.fromEntries(new FormData(form));
           await onSubmit(values, form);
           this.dialog.close();
@@ -303,7 +386,7 @@ export class WorkspaceUI {
         "操作流程",
         `<ol class="workflow-list">${[
           ["上传订单 PDF", "自动提取，逐笔核对后保存", "upload"],
-          ["复核订单 / 绑定 SKU", "核对地址、规格、金额及申报信息", "orders"],
+          ["复核订单", "核对地址、商品、数量及金额", "orders"],
           ["选择物流 / 仓库履约", "制单、拣货、称重、打印与交运", "shipping"],
           ["Etsy 人工回填", "复制追踪资料，人工确认回填", "returns"],
         ]
@@ -341,7 +424,7 @@ export class WorkspaceUI {
       ],
       rows.map(
         (o, i) =>
-          `<tr data-order="${esc(o.id)}"><td>${selectable ? `<input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.number)}" ${this.selected.has(o.id) ? "checked" : ""}>` : i + 1}</td><td><button class="cell-link" data-action="order" data-id="${esc(o.id)}">${esc(o.number)}</button><small>${esc(o.externalId || "未填写平台单号")}</small></td><td>${esc(o.store)}<small>${esc(o.recipient)}</small></td><td>${esc(o.country)}</td><td>${esc(o.product)}<small>${esc(o.sku || "待绑定 SKU")}</small></td><td>${o.quantity}</td><td>${tag(o.status)}</td><td>${esc(o.handler || "未分配")}</td><td><button class="row-button" data-action="order" data-id="${esc(o.id)}">查看 / 复核</button></td></tr>`,
+          `<tr data-order="${esc(o.id)}"><td>${selectable ? `<input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.number)}" ${this.selected.has(o.id) ? "checked" : ""}>` : i + 1}</td><td><button class="cell-link" data-action="order" data-id="${esc(o.id)}">${esc(o.number)}</button><small>${esc(o.externalId || "未填写平台单号")}</small></td><td>${esc(o.store)}<small>${esc(o.recipient)}</small></td><td>${esc(o.country)}</td><td>${esc(o.product)}<small>${esc(o.sku || "未填写 SKU")}</small></td><td>${o.quantity}</td><td>${tag(o.status)}</td><td>${esc(o.handler || "未分配")}</td><td><button class="row-button" data-action="order" data-id="${esc(o.id)}">查看 / 复核</button></td></tr>`,
       ),
     );
   }
@@ -352,7 +435,7 @@ export class WorkspaceUI {
       return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label>${tag(o.status)}</header>
         <div class="order-card-body">${first.imageFileId ? `<img class="product-thumb" data-image-file="${esc(first.imageFileId)}" alt="${esc(first.title)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
         <div class="order-card-items">${items.map((item) => `<p><span>${esc(item.platformSku || item.sku || item.title)}</span><strong>× ${item.quantity}</strong></p>`).join("")}</div>
-        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small>${btn("查看 / 复核", "order", o.id)}</footer></article>`;
+        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions">${btn("查看 / 复核", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
   orders() {
@@ -370,10 +453,8 @@ export class WorkspaceUI {
     return (
       this.heading(
         "我的订单",
-        "双击订单查看收件资料、商品、原始资料和处理记录。",
-        btn("上传 PDF", "goto", "upload", true) +
-          btn("导出订单", "export-orders") +
-          btn("手工新建订单", "new-order"),
+        "查看已保存的订单，核对资料并跟进处理进度。",
+        btn("导出订单", "export-orders"),
       ) +
       this.panel(
         "订单列表",
@@ -410,7 +491,7 @@ export class WorkspaceUI {
       field("taxId", "税号"),
       field("product", "商品名称", "text", { required: true }),
       field("quantity", "数量", "number", { min: 1, required: true }),
-      field("sku", "内部 SKU"),
+      field("sku", "SKU（可选）"),
       field("variation", "规格 / 定制内容"),
       field("amount", "订单金额", "number", { min: 0, required: true }),
       field("currency", "币种", "select", {
@@ -418,13 +499,14 @@ export class WorkspaceUI {
       }),
       field("weight", "预估重量(g)", "number", { min: 0 }),
       field("deadline", "最晚发货日", "date"),
+      field("giftMessage", "Gift message（礼品留言，可选）", "textarea", { maxLength: 8000 }),
       field("notes", "备注", "textarea"),
     ];
   }
   itemEditor(item, index, source = {}) {
     const input = (key, label, type = "text", required = false) => `<div class="form-field"><label for="item-${key}-${index}">${label}</label><input id="item-${key}-${index}" data-item-field="${key}" type="${type}" value="${esc(item[key] ?? "")}" ${required ? "required" : ""} ${type === "number" ? `min="${key === "quantity" ? "1" : "0"}" step="${key === "quantity" ? "1" : "any"}"` : 'maxlength="2000"'}></div>`;
     return `<fieldset class="order-item-editor"><legend>商品明细</legend>
-      <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（保留原文）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${input("variation", "规格 / 定制")}${input("sku", "内部 SKU（可稍后绑定）")}
+      <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（原文，可选）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${input("variation", "规格 / 定制")}${input("sku", "SKU（可选）")}
       <div class="form-field"><label for="item-image-${index}">商品图片</label><select id="item-image-${index}" data-item-field="imageFileId">${options([["", "暂无图片"], ...(source.imageChoices || []).map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></div>
       <div class="item-editor-preview">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : ""}<button type="button" class="action-button" data-remove-item>移除此商品</button></div></div>
       <input type="hidden" data-item-field="sourcePage" value="${esc(item.sourcePage || "")}"></fieldset>`;
@@ -440,14 +522,14 @@ export class WorkspaceUI {
     const source = values.source || {};
     const moneyFields = [field("itemTotal", "商品原价合计", "number", { min: 0 }), field("discount", "折扣金额（正数）", "number", { min: 0 }), field("subtotal", "折后小计", "number", { min: 0 }), field("tax", "税费", "number", { min: 0 }), field("deliveryFee", "配送附加费", "number", { min: 0 }), field("shippingTotal", "买家支付运费", "number", { min: 0 }), field("orderedAt", "下单日期", "date")];
     this.dialogForm(row ? "编辑订单" : multi ? "核对 PDF 订单" : "手工新建订单",
-      `<p class="notice">核对后保存到当前浏览器。保存后进入待复核，绑定商品 SKU 后可继续处理。</p>
+      `<p class="notice">核对后保存到${this.store.cloud ? "云端共享工作区，同一管理员账号的其他设备可查看" : "当前浏览器"}。保存后进入待复核；SKU 可留空。</p>
       ${issues.length ? `<div class="validation-summary" role="status"><strong>请对照原 PDF 检查</strong><ul>${issues.map((i) => `<li>${esc(i.message)}</li>`).join("")}</ul></div>` : ""}
       ${fields(definitions, values)}
       ${multi ? `<h3>商品明细</h3><div id="itemEditors">${values.items.map((item, index) => this.itemEditor(item, index, source)).join("")}</div><button type="button" class="action-button" id="addOrderItem">添加商品</button>
         <details class="order-extra"><summary>金额明细与下单日期</summary>${fields(moneyFields, values)}</details>` : ""}
       ${source.text ? `<details class="order-extra"><summary>查看 PDF 原文 · ${esc(source.name)}</summary><pre class="source-text">${esc(source.text)}</pre></details>` : ""}
       ${multi ? '<label class="check-label"><input type="checkbox" name="sourceConfirmed" required>我已对照原 PDF 核对收件地址、每件商品、数量、图片和金额，并处理上述提示</label>' : ""}`,
-      (v, form) => {
+      async (v, form) => {
         let items;
         if (multi) items = [...form.querySelectorAll(".order-item-editor")].map((editor) => Object.fromEntries(
           [...editor.querySelectorAll("[data-item-field]")].map((input) => [input.dataset.itemField, input.value])));
@@ -460,7 +542,7 @@ export class WorkspaceUI {
         for (const f of moneyFields) if (f.type === "number" && f.key in corrected)
           corrected[f.key] = corrected[f.key] === "" || corrected[f.key] == null ? null : Number(corrected[f.key]);
         delete corrected.sourceConfirmed;
-        const saved = this.store.saveOrder(corrected, id);
+        const saved = await this.store.saveOrder(corrected, id);
         this.toast("订单已保存，等待复核");
         this.selection = saved;
         afterSave?.(saved);
@@ -495,26 +577,28 @@ export class WorkspaceUI {
     const steps = ["待复核", "待选物流", "仓库处理中", "已发货"];
     const step = steps.indexOf(o.status);
     const shipment = this.data.shipments.find((s) => s.orderId === id && s.status !== "已取消");
-    const skuOptions = [["", "请选择 SKU"], ...this.data.skus.filter((s) => s.enabled).map((s) => [s.code, `${s.code} · ${s.name}`])];
+    const skuOptions = [["", "不填写 SKU"], ...this.data.skus.filter((s) => s.enabled).map((s) => [s.code, `${s.code} · ${s.name}`])];
     const rows = items.map((item, index) => {
-      const sku = this.data.skus.find((s) => s.code === item.sku);
+      const sku = this.data.skus.find((s) => s.enabled && s.code === item.sku);
+      const itemSkuOptions = item.sku && !sku ? [...skuOptions, [item.sku, `${item.sku} · 原订单 SKU`]] : skuOptions;
       return `<tr><td>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}">` : '<span class="product-placeholder">暂无图片</span>'}</td>
         <td><strong>${esc(item.title)}</strong><small>平台 SKU：${esc(item.platformSku || item.sku || "未提供")}</small><small>${esc(item.variation || "")}</small></td>
         <td>${item.quantity}</td><td>${item.unitPrice == null ? "—" : `${esc(o.currency)} ${item.unitPrice}`}</td>
-        <td>${sku ? `${esc(sku.name)}<small>${esc(sku.englishName || "英文名未填写")}</small><small>${esc(sku.currency)} ${esc(sku.value)} / ${esc(sku.weight)} g</small><small>HS：${esc(sku.hsCode || "待补充")}</small>` : '<span class="muted">待绑定申报资料</span>'}</td>
-        <td>${o.status === "待复核" ? `<label class="sr-only" for="review-sku-${index}">第 ${index+1} 件商品的内部 SKU</label><select id="review-sku-${index}" name="sku${index}" required>${options(skuOptions, item.sku)}</select>` : esc(item.sku || "—")}</td></tr>`;
+        <td>${sku ? `${esc(sku.name)}<small>${esc(sku.englishName || "英文名未填写")}</small><small>${esc(sku.currency)} ${esc(sku.value)} / ${esc(sku.weight)} g</small><small>HS：${esc(sku.hsCode || "待补充")}</small>` : '<span class="muted">未关联申报资料</span>'}</td>
+        <td>${o.status === "待复核" ? `<label class="sr-only" for="review-sku-${index}">第 ${index+1} 件商品的 SKU（可选）</label><select id="review-sku-${index}" name="sku${index}">${options(itemSkuOptions, item.sku)}</select>` : esc(item.sku || "—")}</td></tr>`;
     });
     this.dialogForm("订单详情 · " + (o.externalId || o.number),
-      `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}</div>
+      `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}${deleteOrderButton(o)}</div>
       <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单总额</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
       <ol class="order-progress">${steps.map((name, i) => `<li class="${i <= step ? "done" : ""}" ${i === step ? 'aria-current="step"' : ""}>${name}</li>`).join("")}</ol>
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
-      <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "内部 SKU"], rows)}</section>
-      ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品的 SKU、数量和申报资料</label>' : ""}
+      <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
+      ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品及数量</label>' : ""}
       <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking)}（演练物流单）` : "尚未选择物流与发货仓库"}</p></section>
-      <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? `<p>礼品订单${o.giftMessage ? " · " + esc(o.giftMessage) : ""}</p>` : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
+      <section class="order-detail-section"><h3>Gift message（礼品留言）</h3><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p></section>
+      <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? "<p>礼品订单</p>" : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
       <details class="order-extra"><summary>处理记录</summary>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}</details>`,
-      o.status === "待复核" ? (v) => { this.store.review(id, items.map((_item, index) => v[`sku${index}`])); this.toast("复核完成，可选择物流"); } : null,
+      o.status === "待复核" ? async (v) => { await this.store.review(id, items.map((_item, index) => v[`sku${index}`])); this.toast("复核完成，可选择物流"); } : null,
       "确认复核", true);
     this.bindDialogActions();
     queueMicrotask(() => this.hydrateImages(this.dialog));
@@ -539,6 +623,34 @@ export class WorkspaceUI {
     });
   }
   upload() { return this.pdf.render(); }
+  deleteOrderDialog(id) {
+    const order = this.data.orders.find((o) => o.id === id);
+    if (!order) throw new Error("订单不存在或已经删除。");
+    const related = [["shipments", "物流记录"], ["tasks", "仓库任务"], ["returns", "人工回填记录"]]
+      .map(([key, label]) => `${this.data[key].filter((row) => row.orderId === id).length} 条${label}`).join("、");
+    this.dialogForm("删除订单",
+      `<p class="confirm-copy">确定删除订单 <strong>${esc(order.externalId || order.number)}</strong>？</p>
+      <p>${esc(order.store)} · ${esc(order.recipient)}</p>
+      <p class="confirm-copy">将从${this.store.cloud ? "云端共享工作区（所有设备）" : "当前浏览器"}永久删除此订单及关联的 ${related}，并清理未被其他订单使用的 PDF 和图片。此操作无法撤销。</p>`,
+      async () => {
+        // Persist records first: if storage fails, neither the order nor its files are removed.
+        const { unusedFileIds } = await this.store.deleteOrder(id);
+        this.selected.delete(id);
+        if (this.selection === id) this.selection = "";
+        this.pdf.forgetOrder(order, unusedFileIds);
+        const results = await Promise.allSettled(unusedFileIds.map((fileId) => this.fileDb("delete", fileId)));
+        this.toast(results.some((result) => result.status === "rejected")
+          ? "订单已删除，部分附件清理失败，仍保留在当前浏览器中。" : "订单已删除");
+      }, "确认删除");
+    queueMicrotask(() => {
+      const confirm = this.dialog.querySelector('[type="submit"]');
+      confirm.classList.remove("primary");
+      confirm.classList.add("danger");
+      const cancel = this.dialog.querySelector(".dialog-footer [data-close]");
+      cancel.textContent = "取消";
+      cancel.focus();
+    });
+  }
   releaseImages(root) {
     for (const image of root.querySelectorAll("img")) {
       if (!image.src.startsWith("blob:")) continue;
@@ -568,6 +680,9 @@ export class WorkspaceUI {
     });
   }
   async fileDb(method, value) {
+    return this.store.cloud ? this.store.file(method, value) : this.localFileDb(method, value);
+  }
+  async localFileDb(method, value) {
     const db = await this.attachmentDb();
     try {
       return await new Promise((resolve, reject) => {
@@ -578,6 +693,7 @@ export class WorkspaceUI {
         const req = tx.objectStore("files")[method](value);
         tx.oncomplete = () => resolve(req.result);
         tx.onerror = () => reject(new Error("文件存储失败。"));
+        tx.onabort = () => reject(new Error("文件存储操作已取消。"));
       });
     } finally {
       db.close();
@@ -586,12 +702,12 @@ export class WorkspaceUI {
   async viewFile(id) {
     const file = await this.fileDb("get", id);
     if (!file)
-      throw new Error("当前浏览器未找到原文件；JSON 备份不包含 PDF 和图片原件。");
+      throw new Error("未找到原文件；JSON 备份不包含 PDF 和图片原件。");
     const url = URL.createObjectURL(file.blob);
     this.dialogForm(
       file.name,
       file.blob.type === "application/pdf"
-        ? `<p>原始 PDF 保存在当前浏览器。</p><a class="action-button primary" href="${url}" download="${esc(file.name)}">下载原 PDF</a>`
+        ? `<p>原始 PDF 保存在${this.store.cloud ? "云端共享工作区" : "当前浏览器"}。</p><a class="action-button primary" href="${url}" download="${esc(file.name)}">下载原 PDF</a>`
         : `<img class="image-preview" src="${url}" alt="${esc(file.name)}">`,
       null,
       "",
@@ -640,8 +756,8 @@ export class WorkspaceUI {
     this.dialogForm(
       "发货草稿 · " + o.number,
       `<p class="notice">仅创建演练物流单；真实发货需要生产服务和物流商凭据。</p>${fields([field("preset", "物流方案", "select", { options: this.data.presets.filter((p) => p.enabled).map((p) => [p.id, p.name]), required: true }), field("warehouse", "发货仓库", "select", { options: this.data.warehouses.filter((w) => w.enabled).map((w) => w.name), required: true }), field("weight", "包裹重量(g)", "number", { min: 1, required: true }), field("fee", "演练运费(CNY)", "number", { min: 0 })], { weight: o.weight, fee: 0 })}<label class="check-label"><input type="checkbox" required>已核对目的国、商品申报和包裹资料</label>`,
-      (v) => {
-        this.store.createShipment(id, v);
+      async (v) => {
+        await this.store.createShipment(id, v);
         this.toast("演练物流单已创建，仓库任务已生成");
       },
       "创建演练物流单",
@@ -700,7 +816,7 @@ export class WorkspaceUI {
         : "")
     );
   }
-  taskNext(id) {
+  async taskNext(id) {
     const t = this.data.tasks.find((t) => t.id === id);
     if (t.status === "待称重")
       this.dialogForm(
@@ -709,8 +825,8 @@ export class WorkspaceUI {
           [field("weight", "重量(g)", "number", { min: 1, required: true })],
           t,
         ),
-        (v) => {
-          this.store.advanceTask(id, v);
+        async (v) => {
+          await this.store.advanceTask(id, v);
           this.toast("称重完成");
         },
         "保存重量",
@@ -721,13 +837,13 @@ export class WorkspaceUI {
       this.confirm(
         "确认交运",
         "确认该演练包裹已完成核对、称重和打印？确认后生成 Etsy 人工回填任务。",
-        () => {
-          this.store.advanceTask(id, { confirmed: true });
+        async () => {
+          await this.store.advanceTask(id, { confirmed: true });
           this.toast("已交运，人工回填任务已生成");
         },
       );
     else {
-      this.store.advanceTask(id);
+      await this.store.advanceTask(id);
       this.render();
       this.toast("任务状态已更新");
     }
@@ -738,7 +854,7 @@ export class WorkspaceUI {
     const shipment = this.data.shipments.find(
       (s) => s.orderId === orderId && s.status !== "已取消",
     );
-    const html = `<div id="printSheet" class="print-sheet"><div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${table(["SKU", "商品名称", "规格 / 定制", "数量"], orderItems(o).map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td>${esc(i.variation || "—")}</td><td>${i.quantity}</td></tr>`))}<p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p></div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p></div>`;
+    const html = `<div id="printSheet" class="print-sheet"><div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${table(["SKU", "商品名称", "规格 / 定制", "数量"], orderItems(o).map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td>${esc(i.variation || "—")}</td><td>${i.quantity}</td></tr>`))}<p><strong>Gift message（礼品留言）</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p></div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p></div>`;
     const printMeta = `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;
     const printable = html.replace(
       '<p class="print-footer">',
@@ -748,8 +864,8 @@ export class WorkspaceUI {
       kind + "预览",
       printMeta + printable,
       taskId
-        ? () => {
-            this.store.advanceTask(taskId, { printed: true });
+        ? async () => {
+            await this.store.advanceTask(taskId, { printed: true });
             this.toast("已确认打印，等待交运");
           }
         : null,
@@ -886,8 +1002,8 @@ export class WorkspaceUI {
     this.dialogForm(
       (row ? "编辑" : "新建") + cfg.singular,
       fields(cfg.fields, row || {}),
-      (v) => {
-        this.store.saveCatalog(key, v, id);
+      async (v) => {
+        await this.store.saveCatalog(key, v, id);
         this.toast("资料已保存");
       },
       "保存",
@@ -905,10 +1021,10 @@ export class WorkspaceUI {
   }
   settings() {
     return (
-      this.heading("连接与安全", "当前站点与本机订单资料存储状态。") +
+      this.heading("连接与安全", "当前站点与订单资料存储状态。") +
       this.panel(
         "当前连接",
-        `<div class="panel-padding"><dl class="detail-grid"><dt>运行方式</dt><dd>Vercel / 浏览器工作台</dd><dt>当前账号</dt><dd>${esc(this.actor)}</dd><dt>当前模式</dt><dd>PDF 半自动导入，订单资料保存本机</dd><dt>原生产服务器</dt><dd>${esc(this.meta?.upstream || "未配置")}</dd><dt>数据保存</dt><dd>订单与设置：localStorage；PDF 与图片：IndexedDB</dd><dt>账号密码</dt><dd>由 Vercel 服务端验证，不保存到本机工作区</dd></dl><p class="notice">同一浏览器的工作区资料由此站点的使用者共享；清除浏览器数据后会丢失，请定期导出备份。跨设备协作需接入数据库。</p><div class="page-actions">${btn("导出备份", "backup")}${btn("打印设置", "printer")}</div></div>`,
+        `<div class="panel-padding"><dl class="detail-grid"><dt>运行方式</dt><dd>Vercel / 浏览器工作台</dd><dt>当前账号</dt><dd>${esc(this.actor)}</dd><dt>当前模式</dt><dd>PDF 半自动导入，${this.store.cloud ? "管理员账号共享订单" : "本机演练"}</dd><dt>原生产服务器</dt><dd>${esc(this.meta?.upstream || "未配置")}</dd><dt>数据保存</dt><dd>${this.store.cloud ? "订单、设置、PDF 和图片均保存到服务端" : "订单与设置：localStorage；PDF 与图片：IndexedDB"}</dd><dt>账号密码</dt><dd>由 Vercel 服务端验证，不保存到本机工作区</dd></dl><p class="notice">${this.store.cloud ? "同一管理员账号在不同设备共享订单，页面每 30 秒检查更新，也可点击顶部刷新。编辑期间暂停自动刷新；旧浏览器订单会在登录时迁入，原本地数据保留。" : "当前为本机演练，资料仅保存在此浏览器；请定期导出备份。"}</p><div class="page-actions">${btn("导出备份", "backup")}${btn("打印设置", "printer")}</div></div>`,
       )
     );
   }
@@ -967,32 +1083,16 @@ export class WorkspaceUI {
         const rows = csvParse(await f.text());
         if (!rows.length || rows.length > 500)
           throw new Error("请导入 1–500 行记录。");
-        const memory = {
-          value: JSON.stringify(this.data),
-          getItem() {
-            return this.value;
-          },
-          setItem(_k, v) {
-            this.value = v;
-          },
-        };
-        const sandbox = new WorkspaceStore(memory, this.actor);
-        for (const row of rows) {
-          sandbox.saveCatalog(key, row);
-        }
-        this.store.commit(
-          "批量 CSV 导入",
-          `${rows.length} 条价格`,
-          (d) => {
-            d[key] = sandbox.data[key];
-          },
-        );
+        await this.store.importPrices(rows);
         this.toast(`已导入 ${rows.length} 条记录`);
       },
       "验证并导入",
     );
   }
   async action(action, id, el) {
+    if (action === "retry-cloud") return this.connect();
+    if (!this.ready) throw new Error("共享订单尚未加载，请稍后重试。");
+    if (action === "retry-migration") { await this.migrateBrowser(); this.render(); return; }
     if (action.startsWith("pdf-")) return this.pdf.action(action.slice(4), id);
     switch (action) {
       case "goto":
@@ -1006,6 +1106,9 @@ export class WorkspaceUI {
         break;
       case "order":
         this.orderDetail(id);
+        break;
+      case "delete-order":
+        this.deleteOrderDialog(id);
         break;
       case "select":
         this.selection = id;
@@ -1047,21 +1150,13 @@ export class WorkspaceUI {
       case "bulk-review": {
         const rows = this.data.orders.filter((o) => this.selected.has(o.id));
         if (!rows.length) throw new Error("请先选择订单。");
-        if (
-          rows.some(
-            (o) =>
-              o.status !== "待复核" ||
-              orderItems(o).some((item) => !this.data.skus.some((s) => s.enabled && s.code === item.sku)),
-          )
-        )
-          throw new Error(
-            "批量复核要求所有选中订单处于待复核状态且已绑定有效 SKU。",
-          );
+        if (rows.some((o) => o.status !== "待复核"))
+          throw new Error("批量复核要求所有选中订单处于待复核状态。");
         this.confirm(
           "批量复核",
-          `确认已逐笔核对所选 ${rows.length} 笔订单的收件、商品和申报资料？`,
-          () => {
-            this.store.reviewOrders(rows.map((o) => o.id));
+          `确认已逐笔核对所选 ${rows.length} 笔订单的收件资料、商品及数量？`,
+          async () => {
+            await this.store.reviewOrders(rows.map((o) => o.id));
             this.selected.clear();
             this.toast("批量复核完成");
           },
@@ -1072,8 +1167,8 @@ export class WorkspaceUI {
         this.dialogForm(
           "归档错误订单",
           fields([field("reason", "归档原因", "textarea", { required: true })]),
-          (v) => {
-            this.store.archiveOrder(id, v.reason);
+          async (v) => {
+            await this.store.archiveOrder(id, v.reason);
             this.toast("订单已归档，历史记录保留");
           },
           "确认归档",
@@ -1083,7 +1178,7 @@ export class WorkspaceUI {
         this.shippingDraft(id);
         break;
       case "task-next":
-        this.taskNext(id);
+        await this.taskNext(id);
         break;
       case "scan":
         this.dialogForm(
@@ -1091,7 +1186,7 @@ export class WorkspaceUI {
           fields([
             field("code", "任务号或业务单号", "text", { required: true }),
           ]),
-          (v) => {
+          async (v) => {
             const t = this.data.tasks.find(
               (t) =>
                 t.id === v.code.trim() ||
@@ -1130,10 +1225,8 @@ export class WorkspaceUI {
         this.dialogForm(
           "打印机与纸张设置",
           `<p>具体打印机由系统打印对话框选择。下列名称用于记录工作区默认偏好。</p>${fields([field("printer", "默认打印机备注"), field("paper", "纸张", "select", { options: ["A4", "100×150mm", "100×100mm"] })], this.data.settings)}`,
-          (v) => {
-            this.store.commit("保存打印偏好", "打印设置", (d) =>
-              Object.assign(d.settings, v),
-            );
+          async (v) => {
+            await this.store.saveSettings(v);
             this.toast("打印偏好已保存");
           },
         );
@@ -1145,8 +1238,8 @@ export class WorkspaceUI {
         this.dialogForm(
           "人工轨迹 / 异常处理",
           `<p class="notice">记录人工事件，不冒充物流商自动同步。</p>${fields([field("status", "物流状态", "select", { options: ["运输中", "运输异常", "已签收"] }), field("location", "当前位置"), field("text", "事件内容 / 处理结果", "textarea", { required: true })])}`,
-          (v) => {
-            this.store.tracking(id, v);
+          async (v) => {
+            await this.store.tracking(id, v);
             this.toast("物流事件已记录");
           },
           "记录事件",
@@ -1156,8 +1249,8 @@ export class WorkspaceUI {
         this.dialogForm(
           "取消演练物流单",
           `<p>仅取消当前演练记录；取消后订单返回待选择物流。</p>${fields([field("reason", "取消原因", "textarea", { required: true })])}`,
-          (v) => {
-            this.store.cancelShipment(id, v.reason);
+          async (v) => {
+            await this.store.cancelShipment(id, v.reason);
             this.toast("演练物流单已取消");
           },
           "确认取消",
@@ -1184,8 +1277,8 @@ export class WorkspaceUI {
         this.confirm(
           "确认人工回填",
           "确认已在演练流程中核对并填写追踪资料？此操作不会请求 Etsy API。",
-          () => {
-            this.store.confirmReturn(id);
+          async () => {
+            await this.store.confirmReturn(id);
             this.toast("已记录人工回填");
           },
         );
@@ -1209,8 +1302,8 @@ export class WorkspaceUI {
         this.confirm(
           "切换启用状态",
           "停用后，新建业务的选项将不再包含该资料，历史记录保留。",
-          () => {
-            this.store.toggleCatalog(key, rowId);
+          async () => {
+            await this.store.toggleCatalog(key, rowId);
             this.toast("资料状态已更新");
           },
         );

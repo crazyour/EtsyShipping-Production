@@ -65,8 +65,8 @@ try {
     assert.ok(await page.locator("#pageContent h1").textContent());
   }
   assert.equal(await page.locator('[data-page="admin"]').count(), 0);
-  await navigate("orders");
-  await action("new-order");
+  await navigate("upload");
+  await action("pdf-manual");
   await fill({
     externalId: "BROWSER-TEST",
     recipient: "Browser Buyer",
@@ -87,6 +87,7 @@ try {
         (o) => o.externalId === "BROWSER-TEST",
       ).id,
   );
+  await navigate("orders");
   await action("order", orderId);
   await page.locator("#review-sku-0").selectOption("BM-01");
   await page.locator('[name="reviewed"]').check();
@@ -214,7 +215,9 @@ try {
     true,
     "mobile orders overflow",
   );
-  await action("new-order");
+  await page.locator("#menuButton").click();
+  await navigate("upload");
+  await action("pdf-manual");
   await page.screenshot({ path: "test-output/order-form-mobile.png" });
   await page.locator("#workDialog [data-close]").first().click();
   assert.deepEqual(errors, []);

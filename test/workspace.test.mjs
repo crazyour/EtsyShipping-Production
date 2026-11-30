@@ -90,7 +90,7 @@ test("invalid state transitions do not write or partially mutate records", () =>
     /复核/,
   );
   assert.equal(storage.value, before);
-  assert.throws(() => s.review(id, "MISSING"), /SKU/);
+  assert.throws(() => s.review(id, { code: "MISSING" }), /SKU/);
   assert.equal(storage.value, before);
   s.review(id, "BM-01");
   assert.throws(
@@ -156,7 +156,9 @@ test("catalog edits protect referenced identifiers and reject removed administra
     /引用/,
   );
   s.toggleCatalog("skus", "SKU-01");
-  assert.throws(() => s.review("ORD-001", "BM-01"), /SKU/);
+  s.review("ORD-001", "BM-01");
+  assert.equal(s.data.skus.find((sku) => sku.id === "SKU-01").enabled, false);
+  assert.equal(s.data.orders.find((o) => o.id === "ORD-001").sku, "BM-01");
   s.saveCatalog("stores", { name: "New Store", code: "NEW" });
   assert.equal(s.data.stores.at(-1).enabled, true);
 });

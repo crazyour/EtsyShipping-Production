@@ -51,6 +51,21 @@ class PDFTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(result["issues"]), 1)
 
+    def test_optional_gift_message_from_gift_page_survives_validation_without_becoming_notes(self):
+        for message in [None, "Happy birthday, Taylor!\nLove, Sam"]:
+            raw = pdf_bytes(gift_message=message)
+            document = read_pdf(raw)
+            if message:
+                for line in message.splitlines():
+                    self.assertIn(line, document["pages"][1]["text"])
+            gifted = {**order(), "isGift": None, "giftMessage": message}
+            validate_shape({"orders": [gifted]})
+            result = process_pdf(raw, lambda doc, model, feedback=None: ([gifted], {"model": model}))
+            self.assertEqual(result["orders"][0]["giftMessage"], message)
+            self.assertEqual(result["orders"][0]["notes"], "Test fixture")
+            self.assertEqual(result["issues"], [])
+            self.assertEqual(len(result["attempts"]), 1)
+
     def test_fallback_runs_once_and_keeps_all_original_pages(self):
         calls = []
         def extract(doc, model, feedback=None):

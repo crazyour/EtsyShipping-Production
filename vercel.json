@@ -11,6 +11,9 @@
     "api/pdf_extract.py": {
       "maxDuration": 240,
       "excludeFiles": "{test/**,test-output/**,node_modules/**,outputs/**,.env*,.git/**}"
+    },
+    "api/workspace.js": {
+      "maxDuration": 60
     }
   },
   "headers": [

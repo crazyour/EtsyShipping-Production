@@ -75,6 +75,10 @@ Associate an image only when it is clearly adjacent to that item's text on sourc
 Never use a logo, QR code or a gift-page promotional image merely because it is nearby in
 the resource list. If unsure, imageId must be null. Coordinates use the PDF bottom-left origin.
 Private notes and gift messages are order data; promotional/footer text is not.
+Put the full gift-card message in giftMessage, separate from notes and item customization.
+Preserve its original language, punctuation, line breaks and sender signature; do not summarize.
+Match a gift-page message to its order using the shop and order number. A gift label alone
+does not imply a message: use null for giftMessage when no message is printed.
 """
 
 

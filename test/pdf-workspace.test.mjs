@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WorkspaceStore } from "../dist/workspace-store.js";
+import { WorkspaceStore, csvEncode, csvParse } from "../dist/workspace-store.js";
 import { draftFromExtraction, orderItems } from "../dist/pdf-import.js";
 const memory = () => ({ value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } });
 const extracted = () => ({ externalId: "PDF-TEST", store: "Test Shop", recipient: "Example Buyer", country: "US", city: "Denver",
@@ -25,16 +25,75 @@ test("PDF import preserves all items, original SKUs, images and source across sa
   assert.equal(saved.items.length, 2);
   assert.equal(saved.city, "New City");
 });
-test("each line needs a SKU; review calculates weight from each item's own quantity", () => {
+test("gift messages preserve original text independently of gift status, survive edits and export, and can be cleared", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  const giftMessage = 'Happy birthday, <Taylor>!\n愿你每天快乐。\nLove, "Sam"';
+  const draft = draftFromExtraction({ ...extracted(), isGift: false, giftMessage, notes: "Internal packing note" }, source, {});
+  const id = store.saveOrder(draft);
+  let saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
+  assert.equal(saved.giftMessage, giftMessage); assert.equal(saved.isGift, false);
+  assert.equal(saved.notes, "Internal packing note");
+  const { giftMessage: omitted, ...otherFields } = saved;
+  store.saveOrder({ ...otherFields, city: "New City" }, id);
+  saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
+  assert.equal(saved.giftMessage, giftMessage, "an older client omitting the optional field must not erase it");
+  assert.equal(csvParse(csvEncode([saved], ["externalId", "giftMessage"]))[0].giftMessage, giftMessage);
+  for (const invalid of [{ text: "wrong type" }, "x".repeat(8001)]) {
+    assert.throws(() => store.saveOrder({ ...saved, giftMessage: invalid }, id), /Gift message/);
+    assert.equal(store.data.orders.find((o) => o.id === id).giftMessage, giftMessage);
+  }
+  store.saveOrder({ ...saved, giftMessage: "" }, id);
+  assert.equal(new WorkspaceStore(storage).data.orders.find((o) => o.id === id).giftMessage, "");
+  store.saveOrder({ ...saved, giftMessage: null }, id);
+  assert.equal(store.data.orders.find((o) => o.id === id).giftMessage, "");
+});
+test("matched SKU weights use each item's quantity; malformed review input remains atomic", () => {
   const store = new WorkspaceStore(memory());
   const id = store.saveOrder(draftFromExtraction(extracted(), source, {}));
-  assert.throws(() => store.review(id, "BM-01"), /逐项/);
-  assert.throws(() => store.review(id, ["BM-01", "MISSING"]), /SKU/);
+  assert.throws(() => store.review(id, "BM-01"), /数量不一致/);
+  assert.throws(() => store.review(id, ["BM-01", { code: "MISSING" }]), /SKU/);
   assert.equal(store.data.orders.find((o) => o.id === id).status, "待复核");
   store.review(id, ["BM-01", "NP-01"]);
   const saved = store.data.orders.find((o) => o.id === id);
   assert.equal(saved.weight, store.data.skus.find((s) => s.code === "BM-01").weight * 4 + 240 * 3);
   assert.deepEqual(saved.items.map((i) => i.sku), ["BM-01", "NP-01"]);
+});
+test("PDF SKU auto-fill keeps original identifiers and only binds a unique enabled catalog entry", () => {
+  const original = extracted();
+  const catalog = [{ code: "INTERNAL-1", platformSku: original.items[0].sku, enabled: true }];
+  let draft = draftFromExtraction(original, source, {}, catalog);
+  assert.deepEqual(draft.items.map((i) => i.sku), ["INTERNAL-1", original.items[1].sku]);
+  assert.equal(draft.items[0].platformSku, original.items[0].sku);
+  catalog.push({ code: "INTERNAL-2", platformSku: original.items[0].sku, enabled: true });
+  draft = draftFromExtraction(original, source, {}, catalog);
+  assert.equal(draft.items[0].sku, original.items[0].sku, "ambiguous matches retain the PDF SKU without choosing a template");
+  original.items[0].sku = "001-AB"; original.items[1].sku = null;
+  draft = draftFromExtraction(original, source, {}, [{ code: "DISABLED", platformSku: "001-AB", enabled: false },
+    { code: "NO-SOURCE", platformSku: "", enabled: true }]);
+  assert.deepEqual(draft.items.map((i) => i.sku), ["001-AB", ""]);
+});
+test("blank and uncatalogued SKUs can be saved and reviewed without invented catalog data or partial weights", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  const beforeCatalog = structuredClone(store.data.skus);
+  const draft = draftFromExtraction(extracted(), source, {});
+  const first = store.saveOrder({ ...draft, externalId: "NO-SKU", items: draft.items.map((i) => ({ ...i, sku: "" })) });
+  store.review(first);
+  let saved = store.data.orders.find((o) => o.id === first);
+  assert.equal(saved.status, "待选物流"); assert.equal(saved.sku, ""); assert.equal(saved.weight, 0);
+  const second = store.saveOrder({ ...draft, externalId: "PARTIAL-SKU" });
+  store.review(second, ["BM-01", "NEW-PDF-SKU"]);
+  saved = store.data.orders.find((o) => o.id === second);
+  assert.equal(saved.weight, 0, "weight cannot omit the unmatched item");
+  assert.deepEqual(saved.items.map((i) => i.sku), ["BM-01", "NEW-PDF-SKU"]);
+  const third = store.saveOrder({ ...draft, externalId: "BULK-NO-SKU", weight: 950, items: draft.items.map((i) => ({ ...i, sku: "" })) });
+  const fourth = store.saveOrder({ ...draft, externalId: "BULK-PDF-SKU" });
+  store.reviewOrders([third, fourth]);
+  const reloaded = new WorkspaceStore(storage);
+  assert.equal(reloaded.data.orders.find((o) => o.id === third).weight, 950);
+  for (const id of [first, second, third, fourth]) assert.equal(reloaded.data.orders.find((o) => o.id === id).status, "待选物流");
+  assert.deepEqual(reloaded.data.skus, beforeCatalog);
+  assert.throws(() => store.createShipment(first, { preset: "P-01", warehouse: "东京仓", weight: 0 }), /重量/);
+  assert.doesNotThrow(() => store.createShipment(first, { preset: "P-01", warehouse: "东京仓", weight: 950 }));
 });
 test("invalid item edits and missing order total cannot silently save zero or partial records", () => {
   const store = new WorkspaceStore(memory()), draft = draftFromExtraction(extracted(), source, {});
