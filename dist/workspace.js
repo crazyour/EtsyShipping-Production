@@ -753,7 +753,7 @@ export class WorkspaceUI {
                 `<tr class="${o?.id === r.id ? "selected-row" : ""}"><td>${esc(r.number)}<small>${esc(r.product)}</small></td><td>${esc(r.recipient)}</td><td>${esc(r.country)}</td><td>${btn("选择", "select", r.id)}</td></tr>`,
             ),
           ),
-      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd><dt>商品</dt><dd>${esc(o.product)} × ${o.quantity}</dd><dt>SKU</dt><dd>${esc(o.sku)}</dd><dt>预估重量</dt><dd>${o.weight} g</dd></dl><div class="notice">创建后生成以 DEMO 开头的演练单号，并进入仓库任务，不调用物流商接口。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“我的订单”完成复核。"))}</div>` +
+      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">创建后生成以 DEMO 开头的演练单号，并进入仓库任务，不调用物流商接口。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“我的订单”完成复核。"))}</div>` +
       this.panel(
         "常用物流方案",
         table(
@@ -768,6 +768,17 @@ export class WorkspaceUI {
         btn("管理物流方案", "catalog", "presets"),
       )
     );
+  }
+  shippingProducts(order) {
+    return `<div class="shipping-products" aria-label="商品与尺寸">${orderItems(order)
+      .map((item) => {
+        const title = item.title || order.product || "商品";
+        const photo = item.imageFileId
+          ? `<button type="button" class="shipping-product-image" data-action="view-file" data-id="${esc(item.imageFileId)}" aria-label="查看 ${esc(title)} 商品大图"><img data-image-file="${esc(item.imageFileId)}" alt="${esc(title)}"></button>`
+          : `<div class="shipping-product-image shipping-product-placeholder">暂无图片</div>`;
+        return `<article class="shipping-product">${photo}<div class="shipping-product-details"><h4>${esc(title)} × ${esc(item.quantity)}</h4><dl><dt>尺寸 / 规格</dt><dd>${esc(String(item.variation || "").trim() || "未提供")}</dd></dl></div></article>`;
+      })
+      .join("")}</div>`;
   }
   shippingDraft(id) {
     const o = this.data.orders.find((o) => o.id === id);
