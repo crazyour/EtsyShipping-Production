@@ -577,15 +577,13 @@ export class WorkspaceUI {
     const steps = ["待复核", "待选物流", "仓库处理中", "已发货"];
     const step = steps.indexOf(o.status);
     const shipment = this.data.shipments.find((s) => s.orderId === id && s.status !== "已取消");
-    const skuOptions = [["", "不填写 SKU"], ...this.data.skus.filter((s) => s.enabled).map((s) => [s.code, `${s.code} · ${s.name}`])];
     const rows = items.map((item, index) => {
       const sku = this.data.skus.find((s) => s.enabled && s.code === item.sku);
-      const itemSkuOptions = item.sku && !sku ? [...skuOptions, [item.sku, `${item.sku} · 原订单 SKU`]] : skuOptions;
       return `<tr><td>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}">` : '<span class="product-placeholder">暂无图片</span>'}</td>
         <td><strong>${esc(item.title)}</strong><small>平台 SKU：${esc(item.platformSku || item.sku || "未提供")}</small><small>${esc(item.variation || "")}</small></td>
         <td>${item.quantity}</td><td>${item.unitPrice == null ? "—" : `${esc(o.currency)} ${item.unitPrice}`}</td>
         <td>${sku ? `${esc(sku.name)}<small>${esc(sku.englishName || "英文名未填写")}</small><small>${esc(sku.currency)} ${esc(sku.value)} / ${esc(sku.weight)} g</small><small>HS：${esc(sku.hsCode || "待补充")}</small>` : '<span class="muted">未关联申报资料</span>'}</td>
-        <td>${o.status === "待复核" ? `<label class="sr-only" for="review-sku-${index}">第 ${index+1} 件商品的 SKU（可选）</label><select id="review-sku-${index}" name="sku${index}">${options(itemSkuOptions, item.sku)}</select>` : esc(item.sku || "—")}</td></tr>`;
+        <td>${o.status === "待复核" ? `<label class="sr-only" for="review-sku-${index}">第 ${index+1} 件商品的 SKU（可选）</label><input id="review-sku-${index}" name="sku${index}" type="text" value="${esc(item.sku || "")}" maxlength="2000" placeholder="手动填写，可留空" autocomplete="off" autocapitalize="off" spellcheck="false">` : esc(item.sku || "—")}</td></tr>`;
     });
     this.dialogForm("订单详情 · " + (o.externalId || o.number),
       `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}${deleteOrderButton(o)}</div>

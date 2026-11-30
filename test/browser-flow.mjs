@@ -89,7 +89,7 @@ try {
   );
   await navigate("orders");
   await action("order", orderId);
-  await page.locator("#review-sku-0").selectOption("BM-01");
+  await page.locator("#review-sku-0").fill("BM-01");
   await page.locator('[name="reviewed"]').check();
   await submit();
   await navigate("shipping");

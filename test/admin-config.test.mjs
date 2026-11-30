@@ -12,7 +12,7 @@ function fixture() {
   Object.assign(process.env, { VERCEL: "1", SITE_ADMIN_USERNAME: "admin", SITE_ADMIN_PASSWORD: "test-password",
     SITE_SESSION_SECRET: Buffer.alloc(32, 7).toString("base64"), UPSTASH_REDIS_REST_URL: "https://test.upstash.io",
     UPSTASH_REDIS_REST_TOKEN: "test-redis-secret", SITE_PUBLIC_ORIGIN: "https://test.example", OPENAI_API_KEY: "test-openai-secret" });
-  const originalFetch = globalThis.fetch, kv = new Map();
+  const originalFetch = globalThis.fetch, kv = new Map(), expires = new Map();
   const shared = sharedFixture();
   let attempts = 0, unavailable = false;
   globalThis.fetch = async (url, options) => {
@@ -22,9 +22,15 @@ function fixture() {
     const [cmd, ...args] = JSON.parse(options.body);
     let result;
     if ((cmd === "GET" && args[0].startsWith("{")) || (cmd === "EVAL" && !args[0].includes("INCR"))) result = await shared.run([cmd, ...args]);
-    else if (cmd === "SET") { kv.set(args[0], args[1]); result = "OK"; }
-    else if (cmd === "GET") result = kv.get(args[0]) || null;
-    else if (cmd === "DEL") result = Number(kv.delete(args[0]));
+    else if (cmd === "SET") {
+      assert.equal(args[2], "EX");
+      kv.set(args[0], args[1]); expires.set(args[0], Date.now() + args[3] * 1000); result = "OK";
+    }
+    else if (cmd === "GET") {
+      if (expires.get(args[0]) <= Date.now()) { kv.delete(args[0]); expires.delete(args[0]); }
+      result = kv.get(args[0]) || null;
+    }
+    else if (cmd === "DEL") { result = Number(kv.delete(args[0])); expires.delete(args[0]); }
     else if (cmd === "EVAL" && args[0].includes("INCR")) result = ++attempts;
     else throw new Error("Unexpected storage command");
     return Response.json({ result });
@@ -36,7 +42,7 @@ function fixture() {
     await (route.startsWith("/api/workspace") ? workspaceHandler : handler)(request, { writeHead(status, headers) { Object.assign(result, { status, headers }); }, end(value) { result.data = JSON.parse(value); } });
     return result;
   }
-  return { call, kv, login: () => call("login", { method: "POST", body: { userName: "admin", password: process.env.SITE_ADMIN_PASSWORD } }),
+  return { call, kv, expires, login: () => call("login", { method: "POST", body: { userName: "admin", password: process.env.SITE_ADMIN_PASSWORD } }),
     outage() { unavailable = true; }, restore() { globalThis.fetch = originalFetch; for (const k of names) {
       if (previous[k] === undefined) delete process.env[k]; else process.env[k] = previous[k];
     } } };
@@ -49,7 +55,7 @@ test("PDF service status requires a server-issued session and never exposes API 
     assert.equal((await f.call("pdf-status", { headers: { authorization: "Bearer user", "x-role": "管理员" } })).status, 403);
     const login = await f.login(), session = sessionOf(login);
     assert.equal(login.data.apiAdmin, true);
-    assert.match(login.headers["Set-Cookie"], /HttpOnly; SameSite=Strict; Max-Age=900; Secure/);
+    assert.match(login.headers["Set-Cookie"], /HttpOnly; SameSite=Strict; Max-Age=604800; Secure/);
     const status = await f.call("pdf-status", { session });
     assert.equal(status.status, 200);
     assert.equal(status.data.configured, true);
@@ -57,6 +63,30 @@ test("PDF service status requires a server-issued session and never exposes API 
     assert.equal((await f.call("pdf-status", { session: session + "x" })).status, 403);
     await f.call("admin-logout", { method: "POST", session });
     assert.equal((await f.call("pdf-status", { session })).status, 403);
+  } finally { f.restore(); }
+});
+test("admin login survives idle time and page restoration for seven days, then expires", async (t) => {
+  const f = fixture(), started = Date.now(), week = 7 * 24 * 60 * 60 * 1000;
+  let now = started;
+  t.mock.method(Date, "now", () => now);
+  try {
+    const session = sessionOf(await f.login());
+    const [key, stored] = [...f.kv.entries()][0];
+    assert.equal(JSON.parse(stored).expires, started + week);
+    assert.equal(f.expires.get(key), started + week);
+    for (const idle of [2 * 60 * 60 * 1000, 6 * 24 * 60 * 60 * 1000, week - 1]) {
+      now = started + idle;
+      const restored = await f.call("admin-session", { session });
+      assert.equal(restored.data.admin, true);
+      assert.equal(restored.data.userName, "admin");
+      assert.equal((await f.call("pdf-status", { session })).status, 200);
+      assert.equal((await f.call("/api/workspace", { session })).status, 200);
+    }
+    now = started + week;
+    assert.equal((await f.call("admin-session", { session })).data.admin, false);
+    assert.equal((await f.call("pdf-status", { session })).status, 403);
+    assert.equal((await f.call("/api/workspace", { session })).status, 403);
+    assert.equal(f.kv.has(key), false);
   } finally { f.restore(); }
 });
 test("removed Etsy endpoints return 404 even to administrators", async () => {

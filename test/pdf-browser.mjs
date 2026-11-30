@@ -110,6 +110,12 @@ try {
   assert.equal(await page.locator("#review-sku-1").inputValue(), "");
   assert.equal(await page.locator("#review-sku-0").getAttribute("required"), null);
   assert.equal(await page.locator("#review-sku-1").getAttribute("required"), null);
+  const manualSku = '001-manual-"A"';
+  await page.getByRole("textbox", { name: "第 1 件商品的 SKU（可选）", exact: true }).fill(manualSku);
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.equal(await page.getByRole("textbox", { name: "第 1 件商品的 SKU（可选）", exact: true }).inputValue(), manualSku);
+  assert.equal(await page.evaluate(() => document.querySelector("#workDialog").scrollWidth <= document.querySelector("#workDialog").clientWidth), true, "mobile SKU editor overflow");
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator('[name="reviewed"]').check();
   await submit();
   await page.reload();
@@ -122,7 +128,8 @@ try {
   const persisted = (await shared.service.read()).data.orders.find((o) => o.id === order.id);
   assert.equal(persisted.items.length, 2);
   assert.equal(persisted.giftMessage, giftMessage);
-  assert.deepEqual(persisted.items.map((i) => i.sku), ["LD-443-6-bells", ""]);
+  assert.deepEqual(persisted.items.map((i) => i.sku), [manualSku, ""]);
+  assert.equal(persisted.items[0].platformSku, "LD-443-6-bells");
   assert.equal(persisted.weight, 0);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.screenshot({ path: "test-output/pdf-detail-mobile.png" });
@@ -146,6 +153,7 @@ try {
   await page.locator('#workDialog [data-action="edit-order"]').click();
   await page.locator("#field-giftMessage").waitFor();
   assert.equal(await page.locator("#field-giftMessage").inputValue(), giftMessage);
+  assert.equal(await page.locator('[data-item-field="sku"]').first().inputValue(), manualSku);
   await page.locator("#field-giftMessage").fill("");
   for (const input of await page.locator('[data-item-field="sku"]').all()) await input.fill("");
   await page.locator('[name="sourceConfirmed"]').check();
@@ -176,7 +184,7 @@ try {
   await page.locator("#loginView").waitFor();
   assert.equal(await page.locator(".pdf-job").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("PDF browser flow passed: key missing, API error/retry, binary upload, two-item preview/edit/save, duplicate detection, images, automatic/optional SKU, blank-SKU bulk review, reload, optional gift message/edit/print/export/clear, mobile, logout.");
+  console.log("PDF browser flow passed: key missing, API error/retry, binary upload, two-item preview/edit/save, duplicate detection, images, automatic/optional/manual SKU, blank-SKU bulk review, reload, optional gift message/edit/print/export/clear, mobile, logout.");
 } catch (error) {
   await page.screenshot({ path: "test-output/pdf-failure.png", fullPage: true });
   console.error(await page.locator("body").innerText());

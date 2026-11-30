@@ -39,7 +39,7 @@ test("gift messages preserve original text independently of gift status, survive
   assert.equal(saved.giftMessage, giftMessage, "an older client omitting the optional field must not erase it");
   assert.equal(csvParse(csvEncode([saved], ["externalId", "giftMessage"]))[0].giftMessage, giftMessage);
   for (const invalid of [{ text: "wrong type" }, "x".repeat(8001)]) {
-    assert.throws(() => store.saveOrder({ ...saved, giftMessage: invalid }, id), /Gift message/);
+    assert.throws(() => store.saveOrder({ ...saved, giftMessage: invalid }, id), /礼品留言/);
     assert.equal(store.data.orders.find((o) => o.id === id).giftMessage, giftMessage);
   }
   store.saveOrder({ ...saved, giftMessage: "" }, id);

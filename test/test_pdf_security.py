@@ -16,10 +16,17 @@ class SecurityTests(unittest.TestCase):
         env = {"SITE_ADMIN_USERNAME": "admin", "SITE_ADMIN_PASSWORD": "test-password", "VERCEL": "1",
                "SITE_SESSION_SECRET": base64.b64encode(bytes([7])*32).decode(), "SITE_PUBLIC_ORIGIN": "https://test.example"}
         version = hmac.new(bytes([7])*32, b"admin\0test-password", hashlib.sha256).hexdigest()
-        session = {"actor": "admin", "version": version, "expires": time.time()*1000+900000}
+        started = time.time()
+        week = 7 * 24 * 60 * 60
+        session = {"actor": "admin", "version": version, "expires": (started + week)*1000}
         headers = {"host": "test.example", "origin": "https://test.example", "x-admin-action": "1", "cookie": "etsy_site_admin=" + "a"*64}
         with patch.dict(os.environ, env), patch("lib.pdf_security.redis_command", side_effect=lambda _command: json.dumps(session)):
             self.assertEqual(require_admin(headers), "admin")
+            for idle in [2 * 60 * 60, 6 * 24 * 60 * 60, week - 1]:
+                with patch("lib.pdf_security.time.time", return_value=started + idle):
+                    self.assertEqual(require_admin(headers), "admin")
+            with patch("lib.pdf_security.time.time", return_value=started + week):
+                with self.assertRaises(ImportErrorDetail): require_admin(headers)
             for changes in [{"origin": "https://evil.example"}, {"cookie": ""}, {"x-admin-action": ""}, {"sec-fetch-site": "cross-site"}]:
                 with self.assertRaises(ImportErrorDetail): require_admin({**headers, **changes})
             session["expires"] = 1
