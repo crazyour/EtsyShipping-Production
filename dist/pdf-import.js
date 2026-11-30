@@ -130,10 +130,11 @@ export class PdfImportUI {
       job.imageFiles ||= {};
       for (const image of job.result.images) {
         if (job.imageFiles[image.id]) continue;
-        if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image.dataUrl)) continue;
+        const imageType = /^data:(image\/(?:jpeg|png));base64,[A-Za-z0-9+/=]+$/.exec(image.dataUrl)?.[1];
+        if (!imageType) continue;
         const binary = Uint8Array.from(atob(image.dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
         const fileId = "IMG-" + crypto.randomUUID();
-        await this.ui.fileDb("put", { id: fileId, blob: new Blob([binary], { type: "image/jpeg" }), name: `${image.id}.jpg` });
+        await this.ui.fileDb("put", { id: fileId, blob: new Blob([binary], { type: imageType }), name: `${image.id}.${imageType === "image/png" ? "png" : "jpg"}` });
         if (generation !== this.generation) return;
         job.imageFiles[image.id] = fileId;
       }

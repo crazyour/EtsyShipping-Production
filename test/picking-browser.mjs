@@ -13,14 +13,18 @@ page.on("pageerror", (e) => errors.push(e.message));
 await mkdir("test-output", { recursive: true });
 // Real parser, synthetic red/blue images; no customer data or model requests.
 const images = JSON.parse(execFileSync(process.env.PYTHON_BIN || "python3", ["-c", `
-import json, sys
+import base64, json, sys
 sys.path.insert(0, 'test')
 from pdf_fixture import pdf_bytes
 from lib.pdf_orders import read_pdf
-print(json.dumps(read_pdf(pdf_bytes())['images']))
+from lib.image_enhance import enhance_image
+images = read_pdf(pdf_bytes(image_size=(75,50)))['images']
+for image in images:
+    image['enhancement'] = enhance_image(base64.b64decode(image['dataUrl'].split(',')[1]))
+print(json.dumps(images))
 `], { encoding: "utf8" }));
 for (const [index, image] of images.entries()) await shared.service.putFile({
-  id: `PICK-IMAGE-${index}`, name: `product-${index}.jpg`, base64: image.dataUrl.split(",")[1],
+  id: `PICK-IMAGE-${index}`, name: `product-${index}.png`, base64: image.dataUrl.split(",")[1],
 });
 async function mutate(action, args) {
   const { data } = await shared.service.read();
@@ -30,6 +34,7 @@ const order = await mutate("saveOrder", [{ ...exampleOrder, externalId: "0012345
   { title: "Red product", sku: "RED-01", quantity: 4, variation: "Red / Large", imageFileId: "PICK-IMAGE-0" },
   { title: "Blue product", sku: "BLUE-02", quantity: 3, variation: "Blue / Small", imageFileId: "PICK-IMAGE-1" },
   { title: "Product without photo", sku: "", quantity: 1 },
+  { title: "Third photo", sku: "", quantity: 1, imageFileId: "PICK-IMAGE-0" },
 ] }]);
 await mutate("review", [order.result]);
 await mutate("createShipment", [order.result, { preset: "P-01", warehouse: "东京仓", weight: 500 }]);
@@ -43,6 +48,19 @@ shared.service.getFile = async (id) => {
   return getFile(id);
 };
 await routeWorkspace(context, shared);
+let enhancementCalls = 0, failEnhancements = false, releaseEnhancements;
+const enhancementGate = new Promise((resolve) => { releaseEnhancements = resolve; });
+await context.route("**/api/image_enhance", async (route) => {
+  enhancementCalls++;
+  const request = route.request();
+  assert.equal(request.headers()["x-admin-action"], "1");
+  assert.equal(request.headers()["content-type"], "image/png");
+  const original = images.find((image) => Buffer.from(image.dataUrl.split(",")[1], "base64").equals(request.postDataBuffer()));
+  assert.ok(original, "only the saved original image is sent for enhancement");
+  await enhancementGate;
+  await route.fulfill({ status: failEnhancements ? 503 : 200, contentType: "application/json",
+    body: JSON.stringify(failEnhancements ? { error: "Image service unavailable" } : original.enhancement) });
+});
 await context.route("**/api/bridge?*", (route) => {
   const name = new URL(route.request().url()).searchParams.get("route");
   return route.fulfill({ contentType: "application/json", body: JSON.stringify(name === "meta"
@@ -72,20 +90,24 @@ try {
   await page.locator("#pdfFiles").waitFor();
   await page.locator('#sidebar [data-page="warehouse"]').click();
   await open();
-  assert.equal(await page.locator("#printSheet .picking-product").count(), 3);
-  assert.match(await page.locator("#printSheet .picking-product").nth(0).innerText(), /RED-01[\s\S]*4 件/);
-  assert.match(await page.locator("#printSheet .picking-product").nth(1).innerText(), /BLUE-02[\s\S]*3 件/);
-  assert.equal(await page.locator("#printSheet .picking-image-empty").textContent(), "暂无商品图片");
+  assert.equal(await page.locator("#printSheet img").count(), 2, "only the first two product images appear");
+  assert.equal((await page.locator("#printSheet").innerText()).trim(), "", "the picking sheet contains no text");
   const print = page.locator('[data-action="system-print"]');
   await print.click();
   assert.equal(await print.isDisabled(), true);
   assert.equal(await page.evaluate(() => window.printCalls), 0, "printing waits for pending images");
+  const enhancementRequest = page.waitForRequest("**/api/image_enhance");
   holdImages = false; releaseImages();
+  await enhancementRequest;
+  assert.equal(await page.evaluate(() => window.printCalls), 0, "printing waits for enhancement too");
+  releaseEnhancements();
   await page.waitForFunction(() => window.printCalls === 1);
   assert.deepEqual(await page.evaluate(() => window.printedImages), [
     { id: "PICK-IMAGE-0", loaded: true }, { id: "PICK-IMAGE-1", loaded: true },
   ]);
   for (const image of await page.locator("#printSheet img").all()) {
+    assert.equal(await image.evaluate((el) => el.naturalWidth), 300);
+    assert.equal(await image.getAttribute("data-enhanced"), "1");
     assert.equal(await image.evaluate((el) => getComputedStyle(el).objectFit), "contain");
     assert.ok((await image.boundingBox()).width >= 280);
   }
@@ -94,13 +116,13 @@ try {
   const pdfPages = JSON.parse(execFileSync(process.env.PYTHON_BIN || "python3", ["-c", `
 import json
 from pypdf import PdfReader
-print(json.dumps([p.extract_text() for p in PdfReader('test-output/picking-print.pdf').pages]))
+print(json.dumps([{'text': p.extract_text(), 'images': len(p.images)} for p in PdfReader('test-output/picking-print.pdf').pages]))
 `], { encoding: "utf8" }));
-  assert.ok(pdfPages.length >= 2, "large item images paginate");
-  assert.ok(pdfPages.every((text) => text.trim()), "no empty print pages");
-  for (const name of ["Red product", "Blue product", "Product without photo"]) assert.ok(pdfPages.some((text) => text.includes(name)));
+  assert.equal(pdfPages.length, 1, "both images fit on one print page");
+  assert.equal(pdfPages[0].text.trim(), "", "no text is printed");
+  assert.equal(pdfPages[0].images, 2, "both images are embedded in the printed PDF");
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.locator("#printSheet .picking-product").first().scrollIntoViewIfNeeded();
+  await page.locator("#printSheet .picking-image").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-output/picking-mobile.png" });
   assert.equal(await page.locator("#workDialog").evaluate((el) => el.scrollWidth <= el.clientWidth), true);
   await close();
@@ -112,16 +134,34 @@ print(json.dumps([p.extract_text() for p in PdfReader('test-output/picking-print
   assert.equal(await page.evaluate(() => window.printCalls), 1, "failed image downloads cannot print blank image boxes");
   failImages = false; await print.click();
   await page.waitForFunction(() => window.printCalls === 2);
+  assert.equal(enhancementCalls, 2, "reopening the same images reuses cached enhancements");
   await close();
   holdImages = true; imageGate = new Promise((resolve) => { releaseImages = resolve; });
   await open(); await print.click(); await close();
   holdImages = false; releaseImages();
   await page.waitForLoadState("networkidle");
   assert.equal(await page.evaluate(() => window.printCalls), 2, "closing a loading preview cannot open printing later");
+  failEnhancements = true;
+  await page.reload();
+  await page.locator("#pdfFiles").waitFor();
+  await page.locator('#sidebar [data-page="warehouse"]').click();
+  await open(); await print.click();
+  await page.waitForFunction(() => window.printCalls === 1);
+  for (const image of await page.locator("#printSheet img").all())
+    assert.equal(await image.evaluate((el) => el.naturalWidth), 75, "enhancement failure prints the original image");
+  await close();
+  failEnhancements = false;
+  await open(); await print.click();
+  await page.waitForFunction(() => window.printCalls === 2);
+  for (const image of await page.locator("#printSheet img").all())
+    assert.equal(await image.evaluate((el) => el.naturalWidth), 300, "a failed enhancement can be retried on reopening");
+  for (const [index, image] of images.entries())
+    assert.equal((await shared.service.getFile(`PICK-IMAGE-${index}`)).base64, image.dataUrl.split(",")[1], "stored originals stay unchanged");
+  await close();
   assert.equal((await shared.service.read()).data.tasks.find((t) => t.id === task.id).status, "待领取", "previewing and printing do not advance warehouse tasks");
   assert.deepEqual(errors, []);
-  console.log("Picking browser flow passed: matching large images, no-image placeholder, delayed/failed image loading, print copy and PDF pagination, mobile, retry and close cleanup.");
+  console.log("Picking browser flow passed: two enhanced images without text, printing waits for enhancement, cached CPU results, original fallback/retry, unchanged stored originals, one-page PDF, mobile and close cleanup.");
 } catch (error) {
   await page.screenshot({ path: "test-output/picking-failure.png", fullPage: true });
   throw error;
-} finally { releaseImages(); await browser.close(); }
+} finally { releaseImages(); releaseEnhancements(); await browser.close(); }

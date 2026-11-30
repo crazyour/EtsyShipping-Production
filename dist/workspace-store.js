@@ -31,7 +31,7 @@ export const uid = (prefix) =>
 function syncPdfOrderNumbers(data) {
   for (const order of data.orders) {
     if (order.sourceType === "pdf" && typeof order.externalId === "string" && order.externalId.trim())
-      order.number = order.externalId.trim();
+      order.number = `ETSY-${order.externalId.trim().replace(/^ETSY-/i, "")}`;
   }
 }
 const field = (key, label, type = "text", options = {}) => ({

@@ -1,3 +1,4 @@
+import base64
 import copy
 import io
 import json
@@ -6,7 +7,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
+from PIL import Image
 from lib.pdf_orders import read_pdf, check_orders, process_pdf, call_openai, validate_shape, ImportErrorDetail, MAX_PDF_BYTES
 from pdf_fixture import order, pdf_bytes
 
@@ -20,6 +22,20 @@ class PDFTests(unittest.TestCase):
         self.assertEqual(document["pages"][1]["images"], [])  # Shared resources aren't second-page images.
         self.assertTrue(document["pages"][0]["blocks"])
         self.assertEqual(check_orders([order()], document), [])
+
+    def test_original_product_images_keep_resolution_and_bytes(self):
+        for jpeg in [False, True]:
+            with self.subTest(jpeg=jpeg):
+                raw = pdf_bytes(image_size=(900, 600), jpeg_images=jpeg)
+                document = read_pdf(raw)
+                self.assertEqual(document["warnings"], [])
+                originals = PdfReader(io.BytesIO(raw)).pages[0].images
+                for extracted, original in zip(document["images"], originals):
+                    mime, encoded = extracted["dataUrl"].split(",", 1)
+                    self.assertEqual(mime, "data:image/jpeg;base64" if jpeg else "data:image/png;base64")
+                    binary = base64.b64decode(encoded)
+                    self.assertEqual(binary, original.data, "export must not recompress the embedded image")
+                    self.assertEqual(Image.open(io.BytesIO(binary)).size, (900, 600))
 
     def test_bad_encrypted_scanned_and_oversized_files(self):
         for raw in [b"not a PDF", b"%PDF-broken", b"%PDF-" + b"x"*MAX_PDF_BYTES]:

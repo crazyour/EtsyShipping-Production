@@ -2,3 +2,6 @@ etsy-local.config.json
 etsy-exports/
 .env*
 test-output/
+.venv/
+__pycache__/
+*.pyc

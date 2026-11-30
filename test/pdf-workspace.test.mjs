@@ -13,7 +13,7 @@ test("PDF import preserves all items, original SKUs, images and source across sa
   const draft = draftFromExtraction(extracted(), source, { pic1: "IMG-1", pic2: "IMG-2" });
   const id = store.saveOrder(draft);
   let saved = store.data.orders.find((o) => o.id === id);
-  assert.equal(saved.number, "PDF-TEST");
+  assert.equal(saved.number, "ETSY-PDF-TEST");
   assert.equal(saved.synthetic, false);
   assert.equal(saved.quantity, 7);
   assert.equal(saved.items.length, 2);
@@ -31,10 +31,11 @@ test("PDF business numbers retain leading zeros, follow corrections and update l
   const draft = draftFromExtraction({ ...extracted(), externalId: " 0012345678 " }, source, {});
   const id = store.saveOrder(draft);
   let saved = store.data.orders.find((o) => o.id === id);
-  assert.equal(saved.number, "0012345678");
+  assert.equal(saved.number, "ETSY-0012345678");
+  assert.equal(saved.externalId, "0012345678", "the original platform order number stays unchanged");
   store.saveOrder({ ...saved, externalId: "0012345679" }, id);
   saved = store.data.orders.find((o) => o.id === id);
-  assert.equal(saved.number, "0012345679");
+  assert.equal(saved.number, "ETSY-0012345679");
   const other = store.saveOrder({ ...draft, store: "Another Shop", externalId: "0012345679" });
   assert.notEqual(other, id, "the same platform number in another shop has its own internal ID");
   store.review(id, ["BM-01", "NP-01"]);
@@ -42,18 +43,20 @@ test("PDF business numbers retain leading zeros, follow corrections and update l
   const legacy = JSON.parse(storage.value);
   legacy.orders.find((o) => o.id === id).number = "ZY-DE571906";
   const expected = structuredClone(legacy);
-  expected.orders.find((o) => o.id === id).number = "0012345679";
+  expected.orders.find((o) => o.id === id).number = "ETSY-0012345679";
   storage.value = JSON.stringify(legacy);
   const reloaded = new WorkspaceStore(storage);
   assert.deepEqual(reloaded.data, expected, "loading changes only the PDF business number");
   reloaded.saveSettings(reloaded.data.settings);
-  assert.equal(JSON.parse(storage.value).orders.find((o) => o.id === id).number, "0012345679");
+  assert.equal(JSON.parse(storage.value).orders.find((o) => o.id === id).number, "ETSY-0012345679");
   for (const key of ["tasks", "shipments", "returns"]) assert.deepEqual(reloaded.data[key], legacy[key]);
   const missing = reloaded.saveOrder({ ...draft, externalId: "" });
   const fallback = reloaded.data.orders.find((o) => o.id === missing);
   assert.match(fallback.number, /^ZY-/);
   reloaded.saveOrder({ ...fallback, externalId: "0012345680" }, missing);
-  assert.equal(reloaded.data.orders.find((o) => o.id === missing).number, "0012345680");
+  assert.equal(reloaded.data.orders.find((o) => o.id === missing).number, "ETSY-0012345680");
+  const prefixed = reloaded.saveOrder({ ...draft, externalId: "ETSY-0012345681" });
+  assert.equal(new WorkspaceStore(storage).data.orders.find((o) => o.id === prefixed).number, "ETSY-0012345681");
 });
 test("gift messages preserve original text independently of gift status, survive edits and export, and can be cleared", () => {
   const storage = memory(), store = new WorkspaceStore(storage);

@@ -12,6 +12,7 @@ import {
 } from "./workspace-store.js";
 import { CloudWorkspaceStore } from "./cloud-workspace.js";
 import { PdfImportUI, orderItems } from "./pdf-import.js";
+import { ImageEnhancer } from "./image-enhance.js";
 
 export const pages = {
   dashboard: "经营看板",
@@ -87,6 +88,7 @@ export class WorkspaceUI {
     this.apiAdminNotice = apiAdminNotice;
     this.pdf = new PdfImportUI(this);
     this.imageUrls = [];
+    this.imageEnhancer = new ImageEnhancer(request);
     this.root = root;
     this.actor = actor;
     this.toast = toast;
@@ -226,6 +228,7 @@ export class WorkspaceUI {
     this.stopSync();
     this.root.removeEventListener("click", this.clickHandler);
     this.imageUrls.forEach(URL.revokeObjectURL);
+    this.imageEnhancer.clear();
     this.pdf.reset();
   }
   get data() {
@@ -665,6 +668,22 @@ export class WorkspaceUI {
         const url = URL.createObjectURL(file.blob);
         this.imageUrls.push(url);
         image.src = url;
+        if (this.apiAdmin && image.hasAttribute("data-enhance")) {
+          const result = await this.imageEnhancer.get(image.dataset.imageFile, file.blob);
+          if (!image.isConnected || !this.active) continue;
+          if (result.failed && !root.dataset.enhanceWarning) {
+            root.dataset.enhanceWarning = "1";
+            this.toast("图片增强暂不可用，已使用原图。");
+          }
+          if (result.enhanced) {
+            const enhancedUrl = URL.createObjectURL(result.blob);
+            this.imageUrls.push(enhancedUrl);
+            image.src = enhancedUrl;
+            image.dataset.enhanced = "1";
+            URL.revokeObjectURL(url);
+            this.imageUrls = this.imageUrls.filter((item) => item !== url);
+          }
+        }
       } catch { image.alt = "图片暂不可用"; }
     }
   }
@@ -854,14 +873,13 @@ export class WorkspaceUI {
       (s) => s.orderId === orderId && s.status !== "已取消",
     );
     const items = orderItems(o);
-    const products = kind === "仓库拣货单"
-      ? `<section class="picking-products" aria-label="商品图片与拣货明细">${items.map((item, index) => `<article class="picking-product">
-          ${item.imageFileId ? `<img class="picking-image" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图">` : '<div class="picking-image picking-image-empty">暂无商品图片</div>'}
-          <div class="picking-product-info"><h3>${index + 1}. ${esc(item.title)}</h3><dl><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd><dt>规格 / 定制</dt><dd>${esc(item.variation || "—")}</dd><dt>数量</dt><dd class="picking-quantity">${item.quantity} 件</dd></dl></div>
-        </article>`).join("")}</section>`
+    const picking = kind === "仓库拣货单";
+    const products = picking
+      ? `<section class="picking-products" aria-label="商品图片">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<img class="picking-image" data-enhance data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图">`).join("")}</section>`
       : table(["SKU", "商品名称", "规格 / 定制", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td>${esc(i.variation || "—")}</td><td>${i.quantity}</td></tr>`));
-    const html = `<div id="printSheet" class="print-sheet"><div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p></div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p></div>`;
-    const printMeta = `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;
+    const content = picking ? products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
+    const html = `<div id="printSheet" class="print-sheet${picking ? " picking-sheet" : ""}">${content}</div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}${picking ? "" : '<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p>'}</div>`;
+    const printMeta = picking ? "" : `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;
     const printable = html.replace(
       '<p class="print-footer">',
       `<p>${esc(template.footer || "")}</p><p class="print-footer">`,
@@ -888,6 +906,7 @@ export class WorkspaceUI {
       area.replaceChildren();
       this.modalCleanup = clearPrint;
       button.addEventListener("click", async () => {
+        if (picking && !sheet.querySelector("img")) { this.toast("此订单没有商品图片，请先补充图片。"); return; }
         button.disabled = true;
         button.textContent = "正在准备打印…";
         try {

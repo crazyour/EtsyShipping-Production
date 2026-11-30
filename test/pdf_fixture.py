@@ -1,7 +1,8 @@
 """Synthetic order only: never commit customer PDFs or API credentials."""
 import io
 from pypdf import PdfWriter
-from pypdf.generic import DictionaryObject, NameObject, NumberObject, DecodedStreamObject
+from pypdf.generic import DictionaryObject, NameObject, NumberObject, DecodedStreamObject, EncodedStreamObject
+from PIL import Image
 from lib.pdf_orders import ORDER_SCHEMA
 
 
@@ -19,15 +20,22 @@ def order():
     return data
 
 
-def pdf_bytes(gift_message=None):
+def pdf_bytes(gift_message=None, image_size=(1, 1), jpeg_images=False):
     writer = PdfWriter()
     font = writer._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Font"),
         NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")}))
     assets = DictionaryObject()
     for name, color in [("/Pic1", b"\xff\x00\x00"), ("/Pic2", b"\x00\x00\xff")]:
-        asset = DecodedStreamObject(); asset.set_data(color)
+        if jpeg_images:
+            output = io.BytesIO()
+            Image.new("RGB", image_size, tuple(color)).save(output, format="JPEG", quality=95)
+            asset = EncodedStreamObject(); asset._data = output.getvalue()
+            asset[NameObject("/Filter")] = NameObject("/DCTDecode")
+        else:
+            asset = DecodedStreamObject(); asset.set_data(color * (image_size[0] * image_size[1]))
+            asset = asset.flate_encode()
         asset.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Image"),
-                      NameObject("/Width"): NumberObject(1), NameObject("/Height"): NumberObject(1),
+                      NameObject("/Width"): NumberObject(image_size[0]), NameObject("/Height"): NumberObject(image_size[1]),
                       NameObject("/BitsPerComponent"): NumberObject(8), NameObject("/ColorSpace"): NameObject("/DeviceRGB")})
         assets[NameObject(name)] = writer._add_object(asset)
     lines = [

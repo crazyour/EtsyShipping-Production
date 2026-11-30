@@ -135,15 +135,28 @@ def read_pdf(raw):
                     warnings.append("部分图片超过预览限制，商品图片请对照原 PDF 核对。")
                     break
                 try:
-                    original = page.images[name].image
+                    asset = page.images[name]
+                    original = asset.image
                     if original.width * original.height > 12_000_000:
                         warnings.append(f"第 {page_number} 页有超大图片，未生成预览。")
                         continue
-                    picture = original.convert("RGB")
-                    picture.thumbnail((320, 320), Image.Resampling.LANCZOS)
-                    output = io.BytesIO()
-                    picture.save(output, format="JPEG", quality=85)
-                    binary = output.getvalue()
+                    # Keep embedded JPEG/PNG bytes: resizing every asset to 320 px
+                    # and recompressing small thumbnails needlessly loses detail.
+                    binary = asset.data
+                    mime = "image/jpeg" if binary.startswith(b"\xff\xd8\xff") else "image/png"
+                    if mime == "image/png" and not binary.startswith(b"\x89PNG\r\n\x1a\n"):
+                        output = io.BytesIO()
+                        original.save(output, format="PNG")
+                        binary = output.getvalue()
+                    if image_bytes + len(binary) > MAX_IMAGE_BYTES:
+                        rgba = original.convert("RGBA")
+                        picture = Image.new("RGB", original.size, "white")
+                        picture.paste(rgba, mask=rgba.getchannel("A"))
+                        picture.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                        output = io.BytesIO()
+                        picture.save(output, format="JPEG", quality=95, subsampling=0)
+                        binary, mime = output.getvalue(), "image/jpeg"
+                        warnings.append("部分原图超过图片大小限制，已使用较高清晰度的压缩版本。")
                     if image_bytes + len(binary) > MAX_IMAGE_BYTES:
                         warnings.append("部分图片超过预览限制，请对照原 PDF 核对。")
                         continue
@@ -159,7 +172,7 @@ def read_pdf(raw):
                                 "bbox": [round(n, 2) for n in bbox],
                                 "width": original.width, "height": original.height}
                     page_images.append(metadata)
-                    images.append({**metadata, "dataUrl": "data:image/jpeg;base64," + base64.b64encode(binary).decode()})
+                    images.append({**metadata, "dataUrl": f"data:{mime};base64," + base64.b64encode(binary).decode()})
                 except Exception:
                     warnings.append(f"第 {page_number} 页有图片无法导出，请对照原 PDF 核对。")
             pages.append({"page": page_number, "text": text, "blocks": blocks, "images": page_images})
