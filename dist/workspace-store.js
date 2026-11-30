@@ -622,7 +622,7 @@ export class WorkspaceStore {
         throw new Error("同一店铺已存在该平台订单号。");
       const giftMessage = values.giftMessage === undefined ? old?.giftMessage ?? "" : values.giftMessage ?? "";
       if (typeof giftMessage !== "string" || giftMessage.length > 8000)
-        throw new Error("Gift message（礼品留言）必须是文字，且不能超过 8000 个字符。");
+        throw new Error("礼品留言必须是文字，且不能超过 8000 个字符。");
       const order = {
         ...old,
         ...values,
