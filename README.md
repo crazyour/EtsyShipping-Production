@@ -97,6 +97,7 @@ PYTHON_BIN=.venv/bin/python npm start
 图片增强使用 `/api/image_enhance` Python Function（30 秒上限），与 PDF 接口验证同一管理员会话和同源标记，但不需要 OpenAI 密钥。`opencv-contrib-python-headless` 在 CPU 上运行，41 KB 的模型和许可证随 `models/fsrcnn/` 一起部署；无需 GPU、TensorFlow、运行时下载或第三方图片服务。图片只发送到本站接口，原图不覆盖。模型和软件免费，不产生图片 API 费用；Vercel 运算和现有存储仍受各自套餐额度约束。部署配置排除了本地虚拟环境，保留模型文件。
 
 构建执行 JavaScript 语法与单元检查。Python 测试需在有解析依赖的环境中单独运行。部署后用有效管理员账号上传一份测试订单，确认模型权限、账户余额及实际提取结果。
+Python 函数使用 `.python-version` 指定的 3.12；顶层安装命令只安装 npm 依赖，Python 依赖由函数构建器安装，避免顶层自动安装再打包一份。两个 Python 函数均排除 `.venv/`，防止重复打包本地虚拟环境。
 
 ## 验证
 
