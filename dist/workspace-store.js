@@ -158,7 +158,8 @@ export function seedWorkspace() {
       email: "",
       product: "Brass bookmark",
       sku: "BM-01",
-      variation: "黄铜 / 定制刻字",
+      variation: "黄铜",
+      customization: "定制刻字",
       quantity: 2,
       amount: 48,
       currency: "USD",
@@ -577,7 +578,10 @@ export class WorkspaceStore {
         if (!String(item.title || "").trim() || !Number.isInteger(quantity) || quantity < 1 || quantity > 100000)
           throw new Error("每条商品明细都需要名称和有效的正整数数量。");
         if (unitPrice !== null && (!Number.isFinite(unitPrice) || unitPrice < 0)) throw new Error("商品单价不能为负数。");
-        return { ...item, title: String(item.title).trim(), quantity, unitPrice };
+        const customization = item.customization ?? "";
+        if (typeof customization !== "string" || customization.length > 8000)
+          throw new Error("定制内容必须是文字，且不能超过 8000 个字符。");
+        return { ...item, title: String(item.title).trim(), quantity, unitPrice, customization };
       });
       values.product = values.items.map((i) => i.title).join(" / ");
       values.sku = values.items.map((i) => i.sku || "").filter(Boolean).join(" / ");
@@ -631,10 +635,14 @@ export class WorkspaceStore {
       const giftMessage = values.giftMessage === undefined ? old?.giftMessage ?? "" : values.giftMessage ?? "";
       if (typeof giftMessage !== "string" || giftMessage.length > 8000)
         throw new Error("礼品留言必须是文字，且不能超过 8000 个字符。");
+      const customization = values.customization === undefined ? old?.customization ?? "" : values.customization ?? "";
+      if (typeof customization !== "string" || customization.length > 8000)
+        throw new Error("定制内容必须是文字，且不能超过 8000 个字符。");
       const order = {
         ...old,
         ...values,
         giftMessage,
+        customization,
         id: nextId,
         quantity: Number(values.quantity),
         amount: Number(values.amount),

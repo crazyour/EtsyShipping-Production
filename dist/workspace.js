@@ -495,7 +495,8 @@ export class WorkspaceUI {
       field("product", "商品名称", "text", { required: true }),
       field("quantity", "数量", "number", { min: 1, required: true }),
       field("sku", "SKU（可选）"),
-      field("variation", "规格 / 定制内容"),
+      field("variation", "规格（尺寸、颜色等）", "textarea", { maxLength: 8000 }),
+      field("customization", "定制内容（刻字、姓名等，可选）", "textarea", { maxLength: 8000 }),
       field("amount", "订单金额", "number", { min: 0, required: true }),
       field("currency", "币种", "select", {
         options: [["", "请选择币种"], ...new Set(["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", ...ORDER_CURRENCIES])], required: true,
@@ -508,8 +509,9 @@ export class WorkspaceUI {
   }
   itemEditor(item, index, source = {}) {
     const input = (key, label, type = "text", required = false) => `<div class="form-field"><label for="item-${key}-${index}">${label}</label><input id="item-${key}-${index}" data-item-field="${key}" type="${type}" value="${esc(item[key] ?? "")}" ${required ? "required" : ""} ${type === "number" ? `min="${key === "quantity" ? "1" : "0"}" step="${key === "quantity" ? "1" : "any"}"` : 'maxlength="2000"'}></div>`;
+    const textarea = (key, label) => `<div class="form-field"><label for="item-${key}-${index}">${label}</label><textarea id="item-${key}-${index}" data-item-field="${key}" rows="3" maxlength="8000">${esc(item[key] ?? "")}</textarea></div>`;
     return `<fieldset class="order-item-editor"><legend>商品明细</legend>
-      <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（原文，可选）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${input("variation", "规格 / 定制")}${input("sku", "SKU（可选）")}
+      <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（原文，可选）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${textarea("variation", "规格（尺寸、颜色等）")}${textarea("customization", "定制内容（刻字、姓名等，可选）")}${input("sku", "SKU（可选）")}
       <div class="form-field"><label for="item-image-${index}">商品图片</label><select id="item-image-${index}" data-item-field="imageFileId">${options([["", "暂无图片"], ...(source.imageChoices || []).map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></div>
       <div class="item-editor-preview">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : ""}<button type="button" class="action-button" data-remove-item>移除此商品</button></div></div>
       <input type="hidden" data-item-field="sourcePage" value="${esc(item.sourcePage || "")}"></fieldset>`;
@@ -518,7 +520,7 @@ export class WorkspaceUI {
     const row = this.data.orders.find((o) => o.id === id);
     const values = row || { quantity: 1, amount: 0, currency: "USD", country: "US", ...initial };
     const multi = Array.isArray(values.items);
-    const definitions = this.orderFields().filter((f) => !multi || !["product", "quantity", "sku", "variation"].includes(f.key));
+    const definitions = this.orderFields().filter((f) => !multi || !["product", "quantity", "sku", "variation", "customization"].includes(f.key));
     const storeField = definitions.find((f) => f.key === "store");
     if (values.sourceType === "pdf") Object.assign(storeField, { type: "text" });
     const issues = values.source?.issues || [];
@@ -583,7 +585,7 @@ export class WorkspaceUI {
     const rows = items.map((item, index) => {
       const sku = this.data.skus.find((s) => s.enabled && s.code === item.sku);
       return `<tr><td>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}">` : '<span class="product-placeholder">暂无图片</span>'}</td>
-        <td><strong>${esc(item.title)}</strong><small>平台 SKU：${esc(item.platformSku || item.sku || "未提供")}</small><small>${esc(item.variation || "")}</small></td>
+        <td><strong>${esc(item.title)}</strong><small>平台 SKU：${esc(item.platformSku || item.sku || "未提供")}</small><small>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></small><small>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></small></td>
         <td>${item.quantity}</td><td>${item.unitPrice == null ? "—" : `${esc(o.currency)} ${item.unitPrice}`}</td>
         <td>${sku ? `${esc(sku.name)}<small>${esc(sku.englishName || "英文名未填写")}</small><small>${esc(sku.currency)} ${esc(sku.value)} / ${esc(sku.weight)} g</small><small>HS：${esc(sku.hsCode || "待补充")}</small>` : '<span class="muted">未关联申报资料</span>'}</td>
         <td>${o.status === "待复核" ? `<label class="sr-only" for="review-sku-${index}">第 ${index+1} 件商品的 SKU（可选）</label><input id="review-sku-${index}" name="sku${index}" type="text" value="${esc(item.sku || "")}" maxlength="2000" placeholder="手动填写，可留空" autocomplete="off" autocapitalize="off" spellcheck="false">` : esc(item.sku || "—")}</td></tr>`;
@@ -776,7 +778,7 @@ export class WorkspaceUI {
         const photo = item.imageFileId
           ? `<button type="button" class="shipping-product-image" data-action="view-file" data-id="${esc(item.imageFileId)}" aria-label="查看 ${esc(title)} 商品大图"><img data-image-file="${esc(item.imageFileId)}" alt="${esc(title)}"></button>`
           : `<div class="shipping-product-image shipping-product-placeholder">暂无图片</div>`;
-        return `<article class="shipping-product">${photo}<div class="shipping-product-details"><h4>${esc(title)} × ${esc(item.quantity)}</h4><dl><dt>尺寸 / 规格</dt><dd>${esc(String(item.variation || "").trim() || "未提供")}</dd></dl></div></article>`;
+        return `<article class="shipping-product">${photo}<div class="shipping-product-details"><h4>${esc(title)} × ${esc(item.quantity)}</h4><dl><dt>规格</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></dl><dl><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></dl></div></article>`;
       })
       .join("")}</div>`;
   }
@@ -840,7 +842,7 @@ export class WorkspaceUI {
       (t
         ? this.panel(
             "当前任务详情",
-            `<div class="task-detail"><div><h3>${esc(o?.product)} × ${esc(o?.quantity)}</h3><p>${esc(o?.variation || "标准规格")}</p><p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>演练物流单无官方面单文件。</p><button class="action-button" disabled>未连接物流商</button></article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
+            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>演练物流单无官方面单文件。</p><button class="action-button" disabled>未连接物流商</button></article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
           )
         : "")
     );
@@ -887,7 +889,7 @@ export class WorkspaceUI {
     const picking = kind === "仓库拣货单";
     const products = picking
       ? `<section class="picking-products" aria-label="商品图片">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<img class="picking-image" data-enhance data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图">`).join("")}</section>`
-      : table(["SKU", "商品名称", "规格 / 定制", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td>${esc(i.variation || "—")}</td><td>${i.quantity}</td></tr>`));
+      : table(["SKU", "商品名称", "规格", "定制内容", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td class="item-specification">${esc(i.variation?.trim() ? i.variation : "—")}</td><td class="item-customization">${esc(i.customization?.trim() ? i.customization : "—")}</td><td>${i.quantity}</td></tr>`));
     const content = picking ? products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
     const html = `<div id="printSheet" class="print-sheet${picking ? " picking-sheet" : ""}">${content}</div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}${picking ? "" : '<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p>'}</div>`;
     const printMeta = picking ? "" : `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;

@@ -3,12 +3,12 @@ const button = (label, action, id, primary = false) => `<button type="button" cl
 
 export function orderItems(order) {
   return order.items?.length ? order.items : [{ title: order.product, sku: order.sku || "", platformSku: order.sku || "",
-    variation: order.variation || "", quantity: order.quantity, unitPrice: null }];
+    variation: order.variation || "", customization: order.customization || "", quantity: order.quantity, unitPrice: null }];
 }
 
 export function draftFromExtraction(order, source, imageFiles, skuCatalog = []) {
   const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
-    quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "",
+    quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "", customization: item.customization || "",
     imageFileId: imageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
   for (const item of items) {
     if (!item.platformSku.trim()) continue;

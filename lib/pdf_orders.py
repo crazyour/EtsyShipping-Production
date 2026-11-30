@@ -35,7 +35,7 @@ def obj(properties):
 
 
 ITEM_SCHEMA = obj({
-    **{k: nullable("string") for k in ["title", "sku", "variation", "imageId"]},
+    **{k: nullable("string") for k in ["title", "sku", "variation", "customization", "imageId"]},
     "quantity": nullable("integer"), "unitPrice": nullable("number"),
     "sourcePage": nullable("integer"),
 })
@@ -69,6 +69,13 @@ discount is a positive deduction amount. Prices are numeric, currency is the 3-l
 amount is the final order total, itemTotal is the pre-discount item total. Keep tax, shipping
 and delivery fees separate. Use null for an absent charge, not an invented zero.
 statedQuantity is the document's total item count, if present. quantities are per line item.
+Keep item variation and customization separate. variation contains product specifications
+such as size, dimensions, color, material and selected style; preserve labels and units.
+customization contains the buyer's personalization requirements, such as engraving text,
+names, dates, font choices for engraving or other made-to-order instructions. Preserve the
+full original wording, language, punctuation and line breaks. Do not put these requirements
+in variation, notes or giftMessage. A personalization option alone does not imply custom
+text; never invent names or instructions. Use null independently for either absent field.
 For each item, sourcePage is the order-detail page number containing its complete text.
 Images are NOT sent to you: image IDs and bounding boxes are supplied as metadata only.
 Associate an image only when it is clearly adjacent to that item's text on sourcePage.

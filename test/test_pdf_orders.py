@@ -116,13 +116,19 @@ class PDFTests(unittest.TestCase):
 
     def test_direct_api_uses_strict_schema_no_images_and_no_storage(self):
         seen = []
+        variation = "Size: 20 x 8 cm\nColor: Gold"
+        customization = 'Engrave: <Taylor>\nDate: 2026-12-01'
+        extracted = order()
+        extracted["items"][0].update(variation=variation, customization=customization)
+        raw = pdf_bytes(variation=variation, customization=customization, gift_message="Happy birthday!")
+        extracted["giftMessage"] = "Happy birthday!"
         def open_request(request, timeout):
             seen.append(request)
             return io.BytesIO(json.dumps({"status": "completed", "output": [{"type": "message", "content": [
-                {"type": "output_text", "text": json.dumps({"orders": [order()]})}]}],
+                {"type": "output_text", "text": json.dumps({"orders": [extracted]})}]}],
                 "usage": {"input_tokens": 100, "output_tokens": 50}}).encode())
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}), patch("lib.pdf_orders.urlopen", open_request):
-            orders, usage = call_openai(read_pdf(pdf_bytes()), "test-model")
+            orders, usage = call_openai(read_pdf(raw), "test-model")
         payload = json.loads(seen[0].data)
         self.assertEqual(seen[0].full_url, "https://api.openai.com/v1/responses")
         self.assertFalse(payload["store"])
@@ -130,6 +136,17 @@ class PDFTests(unittest.TestCase):
         self.assertNotIn("data:image", json.dumps(payload))
         self.assertIn("Gift page", payload["input"][1]["content"])
         self.assertEqual(orders[0]["statedQuantity"], 7)
+        item_schema = payload["text"]["format"]["schema"]["properties"]["orders"]["items"]["properties"]["items"]["items"]
+        self.assertIn("customization", item_schema["required"])
+        self.assertEqual(item_schema["properties"]["customization"]["type"], ["string", "null"])
+        document = json.loads(payload["input"][1]["content"])["document"]
+        self.assertIn("Size: 20 x 8 cm", document[0]["text"])
+        self.assertIn("Engrave: <Taylor>", document[0]["text"])
+        self.assertEqual(orders[0]["items"][0]["variation"], variation)
+        self.assertEqual(orders[0]["items"][0]["customization"], customization)
+        self.assertIsNone(orders[0]["items"][1]["customization"])
+        self.assertEqual(orders[0]["giftMessage"], "Happy birthday!")
+        self.assertEqual(orders[0]["notes"], "Test fixture")
         self.assertEqual(usage["outputTokens"], 50)
 
     def test_refusal_truncation_and_provider_errors_never_become_saved_orders(self):

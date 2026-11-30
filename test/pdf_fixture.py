@@ -13,14 +13,14 @@ def order():
                 address="100 Example Street", postal="80237-1132", orderedAt="2026-11-23", deadline="2026-12-02",
                 currency="USD", itemTotal=104.93, discount=20.99, subtotal=83.94, tax=7.68, deliveryFee=0.31,
                 shippingTotal=0, amount=91.93, statedQuantity=7, isGift=True, notes="Test fixture",
-                items=[{"title": "Door bells", "sku": "LD-443-6-bells", "variation": None, "quantity": 4,
+                items=[{"title": "Door bells", "sku": "LD-443-6-bells", "variation": None, "customization": None, "quantity": 4,
                         "unitPrice": 14.99, "sourcePage": 1, "imageId": "p1-img1"},
-                       {"title": "Temple bells", "sku": "LD-389- ring bells", "variation": None, "quantity": 3,
+                       {"title": "Temple bells", "sku": "LD-389- ring bells", "variation": None, "customization": None, "quantity": 3,
                         "unitPrice": 14.99, "sourcePage": 1, "imageId": "p1-img2"}])
     return data
 
 
-def pdf_bytes(gift_message=None, image_size=(1, 1), jpeg_images=False):
+def pdf_bytes(gift_message=None, image_size=(1, 1), jpeg_images=False, variation=None, customization=None):
     writer = PdfWriter()
     font = writer._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Font"),
         NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")}))
@@ -45,6 +45,12 @@ def pdf_bytes(gift_message=None, image_size=(1, 1), jpeg_images=False):
          "Tax USD 7.68", "Delivery fee USD 0.31", "Shipping total USD 0.00", "Order total USD 91.93"],
         ["Test Shop", "Order #9990001234", "Gift page", "Door bells Quantity: 4", "Temple bells Quantity: 3"],
     ]
+    details = []
+    if variation is not None:
+        details.extend(["Specifications", *variation.splitlines()])
+    if customization is not None:
+        details.extend(["Personalization", *customization.splitlines()])
+    lines[0][9:9] = details
     if gift_message is not None:
         lines[1].extend(["Gift message", *gift_message.splitlines()])
     for index, texts in enumerate(lines):

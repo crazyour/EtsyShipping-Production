@@ -13,21 +13,27 @@ const shared = await routeWorkspace(context);
 const base = process.env.TEST_URL || "http://127.0.0.1:4190";
 await mkdir("test-output", { recursive: true });
 // Real PDF parser + synthetic model fixture. No customer files or paid API requests.
-execFileSync(process.env.PYTHON_BIN || "python3", ["-c", `
+execFileSync(process.env.PYTHON_BIN || "python3", ["-c", String.raw`
 import json, sys
 from pathlib import Path
 sys.path.insert(0, 'test')
 from pdf_fixture import pdf_bytes, order
 from lib.pdf_orders import process_pdf
-raw=pdf_bytes()
+variation='Size: 20 x 8 cm\nColor: Gold'
+customization='Engrave: <Taylor>\nDate: 2026-12-01'
+raw=pdf_bytes(variation=variation, customization=customization)
 Path('test-output/fixture.pdf').write_bytes(raw)
-r=process_pdf(raw, lambda document, model, feedback=None: ([order()], {'model':model,'inputTokens':100,'outputTokens':100}))
+extracted=order()
+extracted['items'][0].update(variation=variation, customization=customization)
+r=process_pdf(raw, lambda document, model, feedback=None: ([extracted], {'model':model,'inputTokens':100,'outputTokens':100}))
 Path('test-output/pdf-result.json').write_text(json.dumps(r))
 `]);
 const fixture = JSON.parse(await readFile("test-output/pdf-result.json", "utf8"));
 fixture.orders[0].items[1].sku = null; // Missing SKU stays optional.
 fixture.orders[0].isGift = false; // A message must not depend on this flag.
 const giftMessage = 'Happy birthday, <Taylor>!\n愿你每天快乐。\nLove, "Sam"';
+const variation = 'Size: 20 x 8 cm\nColor: Gold';
+const customization = 'Engrave: <Taylor>\nDate: 2026-12-01';
 let extractionCalls = 0, providerError = false, loggedIn = true, configured = true;
 await page.route("**/api/bridge?*", async (route) => {
   const name = new URL(route.request().url()).searchParams.get("route");
@@ -72,6 +78,10 @@ try {
   await page.locator('[data-action="pdf-review"]').click();
   await page.locator(".order-item-editor").first().waitFor();
   assert.equal(await page.locator(".order-item-editor").count(), 2);
+  assert.equal(await page.getByLabel("规格（尺寸、颜色等）", { exact: true }).first().inputValue(), variation);
+  assert.equal(await page.getByLabel("定制内容（刻字、姓名等，可选）", { exact: true }).first().inputValue(), customization);
+  assert.equal(await page.locator('[data-item-field="customization"]').nth(1).inputValue(), "");
+  assert.equal(await page.locator('[data-item-field="customization"]').first().getAttribute("required"), null);
   assert.equal(await page.locator('[data-item-field="sku"]').nth(0).inputValue(), "LD-443-6-bells");
   assert.equal(await page.locator('[data-item-field="sku"]').nth(1).inputValue(), "");
   assert.equal(await page.locator("#field-store").inputValue(), "Test Shop");
@@ -88,6 +98,7 @@ try {
   assert.equal(order.address2, "Unit 20");
   assert.equal(order.number, "ETSY-9990001234");
   assert.equal(order.giftMessage, giftMessage); assert.equal(order.isGift, false);
+  assert.equal(order.items[0].variation, variation); assert.equal(order.items[0].customization, customization);
   await upload();
   await page.getByText("此 PDF 已保存在当前工作区，未再次调用模型。").waitFor();
   assert.equal(extractionCalls, 2);
@@ -104,6 +115,10 @@ try {
   assert.equal(await page.locator("#workDialog .gift-message").textContent(), giftMessage);
   assert.equal(await page.locator("#workDialog .gift-message taylor").count(), 0, "gift text is escaped");
   assert.equal(await page.locator("#workDialog .gift-message").evaluate((el) => getComputedStyle(el).whiteSpace), "pre-wrap");
+  assert.equal(await page.locator("#workDialog .item-specification").first().textContent(), variation);
+  assert.equal(await page.locator("#workDialog .item-customization").first().textContent(), customization);
+  assert.equal(await page.locator("#workDialog .item-customization taylor").count(), 0);
+  assert.equal(await page.locator("#workDialog .item-customization").first().evaluate(el => getComputedStyle(el).whiteSpace), "pre-wrap");
   assert.equal(await page.locator("#workDialog .product-thumb").count(), 2);
   await page.waitForFunction(() => [...document.querySelectorAll("#workDialog .product-thumb")].every((img) => img.naturalWidth > 0));
   await page.screenshot({ path: "test-output/pdf-detail-desktop.png" });
@@ -132,6 +147,19 @@ try {
   assert.deepEqual(persisted.items.map((i) => i.sku), [manualSku, ""]);
   assert.equal(persisted.items[0].platformSku, "LD-443-6-bells");
   assert.equal(persisted.weight, 0);
+  assert.equal(persisted.items[0].variation, variation); assert.equal(persisted.items[0].customization, customization);
+  await close();
+  await navigate("shipping");
+  assert.deepEqual(await page.locator('.shipping-product-details dt').allTextContents(), ["规格", "定制内容", "规格", "定制内容"]);
+  assert.deepEqual(await page.locator('.shipping-product .item-specification').allTextContents(), [variation, "未提供"]);
+  assert.deepEqual(await page.locator('.shipping-product .item-customization').allTextContents(), [customization, "未填写"]);
+  await page.screenshot({ path: "test-output/shipping-customization-desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ path: "test-output/shipping-customization-mobile.png", fullPage: true });
+  await navigate("orders");
+  await page.locator('[data-action="order"]').click();
+  await page.locator(".address-grid").waitFor();
   await page.setViewportSize({ width: 375, height: 812 });
   await page.screenshot({ path: "test-output/pdf-detail-mobile.png" });
   assert.equal(await page.evaluate(() => document.querySelector("#workDialog").scrollWidth <= document.querySelector("#workDialog").clientWidth), true, "mobile dialog overflow");
@@ -143,6 +171,8 @@ try {
   await page.locator("#printSheet").waitFor();
   assert.match(await page.locator("#printSheet").innerText(), /业务单号：ETSY-9990001234/);
   assert.equal(await page.locator("#printSheet .gift-message").textContent(), giftMessage);
+  assert.equal(await page.locator("#printSheet .item-specification").first().textContent(), variation);
+  assert.equal(await page.locator("#printSheet .item-customization").first().textContent(), customization);
   await close();
   await page.setViewportSize({ width: 1440, height: 1000 });
   const downloaded = page.waitForEvent("download");
@@ -156,11 +186,26 @@ try {
   await page.locator("#field-giftMessage").waitFor();
   assert.equal(await page.locator("#field-giftMessage").inputValue(), giftMessage);
   assert.equal(await page.locator('[data-item-field="sku"]').first().inputValue(), manualSku);
+  assert.equal(await page.locator('[data-item-field="customization"]').first().inputValue(), customization);
+  const changedVariation = 'Size: 25 x 10 cm\nColor: Silver', otherCustomization = '刻字：<Sam>\n生日快乐';
+  await page.locator('[data-item-field="variation"]').first().fill(changedVariation);
+  await page.locator('[data-item-field="customization"]').first().fill("");
+  await page.locator('[data-item-field="customization"]').nth(1).fill(otherCustomization);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.locator('[data-item-field="customization"]').first().scrollIntoViewIfNeeded();
+  assert.equal(await page.locator('#workDialog').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.screenshot({ path: "test-output/customization-editor-mobile.png" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator("#field-giftMessage").fill("");
   for (const input of await page.locator('[data-item-field="sku"]').all()) await input.fill("");
   await page.locator('[name="sourceConfirmed"]').check();
   await submit();
   assert.equal((await shared.service.read()).data.orders.find((o) => o.id === order.id).giftMessage, "");
+  const edited = (await shared.service.read()).data.orders.find((o) => o.id === order.id);
+  assert.equal(edited.items[0].variation, changedVariation);
+  assert.equal(edited.items[0].customization, "");
+  assert.equal(edited.items[1].variation, "");
+  assert.equal(edited.items[1].customization, otherCustomization);
   await page.locator('[data-action="order"]').click();
   await page.locator("#workDialog .gift-message").waitFor();
   assert.equal(await page.locator("#workDialog .gift-message").textContent(), "未填写");
@@ -178,6 +223,8 @@ try {
   await page.locator('[data-action="pdf-manual"]').click();
   await page.locator("#field-giftMessage").waitFor();
   assert.equal(await page.locator("#field-giftMessage").inputValue(), "");
+  assert.equal(await page.getByLabel("规格（尺寸、颜色等）", { exact: true }).inputValue(), "");
+  assert.equal(await page.getByLabel("定制内容（刻字、姓名等，可选）", { exact: true }).inputValue(), "");
   await close();
   await page.setViewportSize({ width: 375, height: 812 });
   await page.screenshot({ path: "test-output/pdf-upload-mobile.png", fullPage: true });

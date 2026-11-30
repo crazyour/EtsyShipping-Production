@@ -45,6 +45,7 @@
 .order-detail-section table { min-width: 760px; font-size: .875rem; }
 .order-detail-section table input[type="text"] { min-width: 160px; max-width: 210px; }
 .gift-message { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.item-specification, .item-customization { white-space: pre-wrap; overflow-wrap: anywhere; }
 .address-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.1rem 1.5rem; margin: 0; padding: 1.5rem; }
 .address-grid > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: .5rem; font-size: .9rem; }
 .address-grid dt { color: #59687a; }

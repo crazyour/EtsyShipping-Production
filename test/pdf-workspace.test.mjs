@@ -80,6 +80,47 @@ test("gift messages preserve original text independently of gift status, survive
   store.saveOrder({ ...saved, giftMessage: null }, id);
   assert.equal(store.data.orders.find((o) => o.id === id).giftMessage, "");
 });
+test("item specifications and customization remain separate through import, edits, reload and review", () => {
+  const storage = memory(), store = new WorkspaceStore(storage), original = extracted();
+  const variation = 'Size: 20 × 8 cm\nColor: Gold', customization = '刻字：<Taylor> & "Sam"\n2026-12-01';
+  original.items[0] = { ...original.items[0], variation, customization };
+  original.items[1].customization = null;
+  const draft = draftFromExtraction({ ...original, giftMessage: "Happy birthday!", notes: "Packing note" }, source, {});
+  assert.equal(draft.items[0].variation, variation);
+  assert.equal(draft.items[0].customization, customization);
+  assert.equal(draft.items[1].customization, "");
+  const id = store.saveOrder(draft);
+  let saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
+  store.saveOrder({ ...saved, city: "New City" }, id);
+  store.review(id);
+  saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
+  assert.equal(orderItems(saved)[0].customization, customization);
+  assert.equal(orderItems(saved)[0].variation, variation);
+  assert.equal(saved.giftMessage, "Happy birthday!");
+  assert.equal(saved.notes, "Packing note");
+  for (const invalid of [{ text: "invalid" }, "x".repeat(8001)]) {
+    assert.throws(() => store.saveOrder({ ...saved, items: [{ ...saved.items[0], customization: invalid }] }, id), /定制内容/);
+    assert.equal(store.data.orders.find((o) => o.id === id).items[0].customization, customization);
+  }
+  store.saveOrder({ ...saved, items: saved.items.map((item) => ({ ...item, customization: "" })) }, id);
+  saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
+  assert.equal(saved.items[0].customization, "");
+  assert.equal(saved.items[0].variation, variation);
+  const { items, ...legacy } = draft;
+  const legacyId = store.saveOrder({ ...legacy, externalId: "LEGACY", variation: "10 cm / Engrave Sam" });
+  const old = new WorkspaceStore(storage).data.orders.find((o) => o.id === legacyId);
+  assert.equal(orderItems(old)[0].variation, "10 cm / Engrave Sam", "legacy mixed text is never guessed or discarded");
+  assert.equal(orderItems(old)[0].customization, "");
+  store.saveOrder({ ...old, variation: "10 cm", customization }, legacyId);
+  const split = new WorkspaceStore(storage).data.orders.find((o) => o.id === legacyId);
+  assert.equal(orderItems(split)[0].variation, "10 cm");
+  assert.equal(orderItems(split)[0].customization, customization);
+  const { customization: omitted, ...withoutCustomization } = split;
+  store.saveOrder({ ...withoutCustomization, city: "Updated City" }, legacyId);
+  assert.equal(orderItems(store.data.orders.find((o) => o.id === legacyId))[0].customization, customization);
+  store.saveOrder({ ...split, customization: null }, legacyId);
+  assert.equal(orderItems(store.data.orders.find((o) => o.id === legacyId))[0].customization, "");
+});
 test("matched SKU weights use each item's quantity; malformed review input remains atomic", () => {
   const store = new WorkspaceStore(memory());
   const id = store.saveOrder(draftFromExtraction(extracted(), source, {}));
