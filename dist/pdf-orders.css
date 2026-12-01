@@ -31,6 +31,15 @@
 .order-card-items strong { white-space: nowrap; }
 .order-card small { color: #526176; font-size: .8rem; }
 .product-thumb { width: 72px; height: 72px; min-width: 72px; object-fit: contain; border: 1px solid #e0e5eb; border-radius: 3px; background: #fafbfd; }
+@media (hover: hover) and (pointer: fine) {
+  .product-thumb, .pdf-order-card > img { cursor: zoom-in; transition: transform 160ms ease, box-shadow 160ms ease; transform-origin: center; }
+  .product-thumb:hover, .pdf-order-card > img:hover { position: relative; z-index: 20; transform: scale(2.35); background: #fff; box-shadow: 0 10px 28px #0f172a33; }
+  .order-card:has(.product-thumb:hover) { position: relative; z-index: 10; overflow: visible; }
+  .table-scroll:has(.product-thumb:hover) { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .product-thumb, .pdf-order-card > img { transition: none; }
+}
 .product-placeholder { width: 72px; height: 72px; min-width: 72px; display: inline-flex; align-items: center; justify-content: center; background: #f1f5f9; color: #65738a; font-size: .75rem; border-radius: 3px; }
 .order-detail-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border: 1px solid #dce4ef; margin: .75rem 0; }
 .order-detail-summary > div { display: grid; gap: .4rem; padding: 1rem; min-width: 0; overflow-wrap: anywhere; border-right: 1px solid #dce4ef; }
