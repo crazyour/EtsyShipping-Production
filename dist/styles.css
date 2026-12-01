@@ -285,8 +285,13 @@ small {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 20px;
-  margin-bottom: 22px;
+  min-height: 36px;
+  margin-bottom: 16px;
+}
+.page-heading h1 {
+  margin: 0;
 }
 .page-actions,
 .row-actions,
@@ -1249,14 +1254,15 @@ dialog::backdrop {
     padding: 8px 12px;
   }
   .page-heading {
-    display: block;
-    margin-bottom: 18px;
+    display: flex;
+    gap: 12px;
+    margin-bottom: 14px;
   }
   .page-heading h1 {
     font-size: 21px;
   }
   .page-heading > .page-actions {
-    margin-top: 12px;
+    margin-top: 0;
   }
   .metric-grid {
     grid-template-columns: 1fr 1fr;

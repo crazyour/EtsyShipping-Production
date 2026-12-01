@@ -30,7 +30,7 @@ export class PdfImportUI {
   render() {
     return this.ui.heading("上传 PDF", button("手工录入", "manual", "")) +
       (this.error ? `<p class="form-error" role="alert">${esc(this.error)}</p>` : "") +
-      `<section class="section"><div class="pdf-dropzone" aria-busy="${this.busy}">
+      `<section class="section pdf-upload-section"><div class="pdf-dropzone" aria-busy="${this.busy}">
         <div class="pdf-file-mark" aria-hidden="true">PDF</div>
         <label class="file-button ${this.busy ? "is-disabled" : ""}">选择 PDF 文件<input id="pdfFiles" type="file" accept=".pdf,application/pdf" multiple ${this.busy ? "disabled" : ""}></label>
       </div></section>` +
