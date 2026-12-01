@@ -729,27 +729,33 @@ export class WorkspaceStore {
   enhanceImages(updates) {
     if (!Array.isArray(updates) || updates.length > 100 || updates.some((update) =>
       !update || !/^[\w-]+$/.test(update.originalId || "") || !/^[\w-]+$/.test(update.enhancedId || "") ||
-      update.originalId === update.enhancedId)) throw new Error("图片增强记录无效。");
-    const replacements = new Map(updates.map((update) => [update.originalId, update.enhancedId]));
+      !/^[\w.-]{1,120}$/.test(update.method || "")))
+      throw new Error("图片增强记录无效。");
+    const replacements = new Map(updates.map((update) => [update.originalId, update]));
     return this.commit("增强商品图片", `${replacements.size} 张`, (data) => {
       let changed = 0;
       for (const order of data.orders) {
         for (const item of order.items || []) {
-          const enhancedId = !item.originalImageFileId && replacements.get(item.imageFileId);
-          if (!enhancedId) continue;
-          item.originalImageFileId = item.imageFileId;
-          item.imageFileId = enhancedId;
+          const originalId = item.originalImageFileId || item.imageFileId;
+          const replacement = replacements.get(originalId);
+          if (!replacement) continue;
+          if (replacement.enhancedId !== originalId) item.originalImageFileId ||= originalId;
+          item.imageFileId = replacement.enhancedId;
+          item.imageEnhancement = replacement.method;
           changed++;
         }
         for (const image of order.source?.imageChoices || []) {
-          const enhancedId = !image.originalFileId && replacements.get(image.fileId);
-          if (!enhancedId) continue;
-          image.originalFileId = image.fileId;
-          image.fileId = enhancedId;
+          const originalId = image.originalFileId || image.fileId;
+          const replacement = replacements.get(originalId);
+          if (!replacement) continue;
+          if (replacement.enhancedId !== originalId) image.originalFileId ||= originalId;
+          image.fileId = replacement.enhancedId;
+          image.imageEnhancement = replacement.method;
         }
         for (const attachment of order.attachments || []) {
-          const enhancedId = attachment.kind === "商品图片" && replacements.get(attachment.id);
-          if (enhancedId) attachment.id = enhancedId;
+          if (attachment.kind !== "商品图片") continue;
+          const replacement = updates.find((update) => attachment.id === update.originalId || attachment.id === update.currentId);
+          if (replacement) attachment.id = replacement.enhancedId;
         }
       }
       return changed;

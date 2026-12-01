@@ -17,8 +17,7 @@
       "maxDuration": 60
     },
     "api/image_enhance.py": {
-      "maxDuration": 30,
-      "includeFiles": "models/fsrcnn/**",
+      "maxDuration": 150,
       "excludeFiles": "{test/**,test-output/**,node_modules/**,.venv/**,outputs/**,.env*,.git/**}"
     }
   },

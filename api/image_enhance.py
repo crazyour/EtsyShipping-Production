@@ -1,4 +1,4 @@
-"""Authenticated CPU enhancement endpoint, also invoked by the local Node server."""
+"""Authenticated one-time GPT image restoration for PDF product images."""
 import base64
 from http.server import BaseHTTPRequestHandler
 import json
@@ -6,18 +6,21 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.image_enhance import MAX_IMAGE_BYTES, enhance_image
+from lib.gpt_image_enhance import enhance_image_with_gpt
 from lib.pdf_orders import ImportErrorDetail
 from lib.pdf_security import require_admin
+
+MAX_IMAGE_BYTES = 3 * 1024 * 1024
 
 
 def handle(raw, headers):
     try:
-        require_admin(headers)
+        actor = require_admin(headers)
         content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
-        if content_type.split(";")[0].strip() not in ("image/jpeg", "image/png"):
+        mime = content_type.split(";")[0].strip()
+        if mime not in ("image/jpeg", "image/png"):
             raise ImportErrorDetail(415, "仅支持 JPEG / PNG 商品图片。")
-        return 200, enhance_image(raw)
+        return 200, enhance_image_with_gpt(raw, mime, actor)
     except ImportErrorDetail as exc:
         return exc.status, {"error": str(exc)}
     except Exception:

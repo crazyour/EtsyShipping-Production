@@ -21,11 +21,9 @@ export class ImageEnhancer {
     const { width, height } = bitmap;
     bitmap.close();
     if (generation !== this.generation) return { blob, enhanced: false };
-    if (Math.min(width, height) < 16 || Math.max(width, height) >= 300)
-      return { blob, enhanced: false };
     const controller = new AbortController();
     this.controllers.add(controller);
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const timeout = setTimeout(() => controller.abort(), 125000);
     try {
       const result = await this.request("/api/image_enhance", { method: "POST", body: blob,
         headers: { "Content-Type": blob.type }, signal: controller.signal });
@@ -34,10 +32,13 @@ export class ImageEnhancer {
       const binary = Uint8Array.from(atob(result.dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
       const enhanced = new Blob([binary], { type: "image/png" });
       const check = await createImageBitmap(enhanced);
-      const valid = [4, 8].some((scale) => check.width === width * scale && check.height === height * scale);
+      const declaredSize = check.width === result.width && check.height === result.height;
+      const usableResolution = Math.max(check.width, check.height) >= 600;
+      const ratioChange = Math.abs(check.width / check.height - width / height) / (width / height);
+      const valid = declaredSize && usableResolution && ratioChange <= 0.08;
       check.close();
       if (!valid) throw new Error("Invalid enhanced image dimensions");
-      return { blob: enhanced, enhanced: true };
+      return { blob: enhanced, enhanced: true, method: result.method || "unknown" };
     } finally {
       clearTimeout(timeout);
       this.controllers.delete(controller);

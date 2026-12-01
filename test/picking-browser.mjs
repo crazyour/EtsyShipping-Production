@@ -11,16 +11,18 @@ const page = await context.newPage(), errors = [], shared = sharedFixture();
 page.setDefaultTimeout(12000);
 page.on("pageerror", (e) => errors.push(e.message));
 await mkdir("test-output", { recursive: true });
-// Real parser, synthetic red/blue images; no customer data or model requests.
+// Real parser, synthetic pre-repaired images; no customer data or model requests.
 const images = JSON.parse(execFileSync(process.env.PYTHON_BIN || "python3", ["-c", `
-import base64, json, sys
+import base64, io, json, sys
 sys.path.insert(0, 'test')
 from pdf_fixture import pdf_bytes
 from lib.pdf_orders import read_pdf
-from lib.image_enhance import enhance_image
+from PIL import Image
 images = read_pdf(pdf_bytes(image_size=(75,50)))['images']
 for image in images:
-    image['enhancement'] = enhance_image(base64.b64decode(image['dataUrl'].split(',')[1]))
+    source=Image.open(io.BytesIO(base64.b64decode(image['dataUrl'].split(',')[1])))
+    output=io.BytesIO(); source.resize((600,400), Image.Resampling.LANCZOS).save(output, format='PNG')
+    image['dataUrl']='data:image/png;base64,'+base64.b64encode(output.getvalue()).decode()
 print(json.dumps(images))
 `], { encoding: "utf8" }));
 for (const [index, image] of images.entries()) await shared.service.putFile({
@@ -30,9 +32,10 @@ async function mutate(action, args) {
   const { data } = await shared.service.read();
   return shared.service.mutate({ action, args, revision: data.revision, operationId: randomUUID() }, "admin");
 }
-const order = await mutate("saveOrder", [{ ...exampleOrder, externalId: "0012345678", giftMessage: "A gift for you!", items: [
-  { title: "Red product", sku: "RED-01", quantity: 4, variation: "Red / Large / 20 x 8 cm", customization: "Engrave: Alice", imageFileId: "PICK-IMAGE-0" },
-  { title: "Blue product", sku: "BLUE-02", quantity: 3, variation: "Blue / Small / 15 x 6 cm", customization: "Name: Bob", imageFileId: "PICK-IMAGE-1" },
+const order = await mutate("saveOrder", [{ ...exampleOrder, externalId: "0012345678", giftMessage: "A gift for you!", sourceType: "pdf",
+  source: { imageChoices: images.map((image, index) => ({ id: image.id, fileId: `PICK-IMAGE-${index}`, imageEnhancement: "gpt-image-test-medium" })) }, items: [
+  { title: "Red product", sku: "RED-01", quantity: 4, variation: "Red / Large / 20 x 8 cm", customization: "Engrave: Alice", imageFileId: "PICK-IMAGE-0", imageEnhancement: "gpt-image-test-medium" },
+  { title: "Blue product", sku: "BLUE-02", quantity: 3, variation: "Blue / Small / 15 x 6 cm", customization: "Name: Bob", imageFileId: "PICK-IMAGE-1", imageEnhancement: "gpt-image-test-medium" },
   { title: "Product without photo", sku: "", quantity: 1 },
   { title: "Third photo", sku: "", quantity: 1, imageFileId: "PICK-IMAGE-0" },
 ] }]);
@@ -48,18 +51,10 @@ shared.service.getFile = async (id) => {
   return getFile(id);
 };
 await routeWorkspace(context, shared);
-let enhancementCalls = 0, failEnhancements = false, releaseEnhancements;
-const enhancementGate = new Promise((resolve) => { releaseEnhancements = resolve; });
+let enhancementCalls = 0;
 await context.route("**/api/image_enhance", async (route) => {
   enhancementCalls++;
-  const request = route.request();
-  assert.equal(request.headers()["x-admin-action"], "1");
-  assert.equal(request.headers()["content-type"], "image/png");
-  const original = images.find((image) => Buffer.from(image.dataUrl.split(",")[1], "base64").equals(request.postDataBuffer()));
-  assert.ok(original, "only the saved original image is sent for enhancement");
-  await enhancementGate;
-  await route.fulfill({ status: failEnhancements ? 503 : 200, contentType: "application/json",
-    body: JSON.stringify(failEnhancements ? { error: "Image service unavailable" } : original.enhancement) });
+  await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "must not be called" }) });
 });
 await context.route("**/api/bridge?*", (route) => {
   const name = new URL(route.request().url()).searchParams.get("route");
@@ -98,18 +93,14 @@ try {
   await print.click();
   assert.equal(await print.isDisabled(), true);
   assert.equal(await page.evaluate(() => window.printCalls), 0, "printing waits for pending images");
-  const enhancementRequest = page.waitForRequest("**/api/image_enhance");
   holdImages = false; releaseImages();
-  await enhancementRequest;
-  assert.equal(await page.evaluate(() => window.printCalls), 0, "printing waits for enhancement too");
-  releaseEnhancements();
   await page.waitForFunction(() => window.printCalls === 1);
   assert.deepEqual(await page.evaluate(() => window.printedImages), [
     { id: "PICK-IMAGE-0", loaded: true }, { id: "PICK-IMAGE-1", loaded: true },
   ]);
   for (const image of await page.locator("#printSheet img").all()) {
     assert.equal(await image.evaluate((el) => el.naturalWidth), 600);
-    assert.equal(await image.getAttribute("data-enhanced"), "1");
+    assert.equal(await image.getAttribute("data-enhanced"), null);
     assert.equal(await image.evaluate((el) => getComputedStyle(el).objectFit), "contain");
     const previewBox = await image.boundingBox();
     assert.ok(previewBox.width >= 190 && previewBox.width <= 200.5, "preview images use the compact 200px size");
@@ -154,34 +145,19 @@ print(json.dumps([{'text': p.extract_text(), 'images': len(p.images)} for p in P
   assert.equal(await page.evaluate(() => window.printCalls), 1, "failed image downloads cannot print blank image boxes");
   failImages = false; await print.click();
   await page.waitForFunction(() => window.printCalls === 2);
-  assert.equal(enhancementCalls, 2, "reopening the same images reuses cached enhancements");
+  assert.equal(enhancementCalls, 0, "previewing and printing never calls the image API");
   await close();
   holdImages = true; imageGate = new Promise((resolve) => { releaseImages = resolve; });
   await open(); await print.click(); await close();
   holdImages = false; releaseImages();
   await page.waitForLoadState("networkidle");
   assert.equal(await page.evaluate(() => window.printCalls), 2, "closing a loading preview cannot open printing later");
-  failEnhancements = true;
-  await page.reload();
-  await page.locator("#pdfFiles").waitFor();
-  await page.locator('#sidebar [data-page="warehouse"]').click();
-  await open(); await print.click();
-  await page.waitForFunction(() => window.printCalls === 1);
-  for (const image of await page.locator("#printSheet img").all())
-    assert.equal(await image.evaluate((el) => el.naturalWidth), 75, "enhancement failure prints the original image");
-  await close();
-  failEnhancements = false;
-  await open(); await print.click();
-  await page.waitForFunction(() => window.printCalls === 2);
-  for (const image of await page.locator("#printSheet img").all())
-    assert.equal(await image.evaluate((el) => el.naturalWidth), 600, "a failed enhancement can be retried on reopening");
   for (const [index, image] of images.entries())
-    assert.equal((await shared.service.getFile(`PICK-IMAGE-${index}`)).base64, image.dataUrl.split(",")[1], "stored originals stay unchanged");
-  await close();
+    assert.equal((await shared.service.getFile(`PICK-IMAGE-${index}`)).base64, image.dataUrl.split(",")[1], "stored repaired images stay unchanged");
   assert.equal((await shared.service.read()).data.tasks.find((t) => t.id === task.id).status, "待领取", "previewing and printing do not advance warehouse tasks");
   assert.deepEqual(errors, []);
-  console.log("Picking browser flow passed: two enhanced images without text, printing waits for enhancement, cached CPU results, original fallback/retry, unchanged stored originals, one-page PDF, mobile and close cleanup.");
+  console.log("Picking browser flow passed: stored PDF repairs are reused without image API calls, printing waits for files, one-page PDF, mobile and close cleanup.");
 } catch (error) {
   await page.screenshot({ path: "test-output/picking-failure.png", fullPage: true });
   throw error;
-} finally { releaseImages(); releaseEnhancements(); await browser.close(); }
+} finally { releaseImages(); await browser.close(); }

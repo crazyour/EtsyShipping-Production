@@ -20,10 +20,11 @@ export function orderItems(order) {
     variation: order.variation || "", customization: order.customization || "", quantity: order.quantity, unitPrice: null }];
 }
 
-export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], originalImageFiles = {}) {
+export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], originalImageFiles = {}, enhancementMethods = {}) {
   const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
     quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "", customization: item.customization || "",
-    imageFileId: imageFiles[item.imageId] || "", originalImageFileId: originalImageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
+    imageFileId: imageFiles[item.imageId] || "", originalImageFileId: originalImageFiles[item.imageId] || "",
+    imageEnhancement: enhancementMethods[item.imageId] || "", sourcePage: item.sourcePage }));
   for (const item of items) {
     if (!item.platformSku.trim()) continue;
     const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
@@ -86,7 +87,10 @@ export class PdfImportUI {
   refresh() { if (this.ui.page === "upload") this.ui.render(); }
   async enhanceResultImages(result, jobId) {
     let failed = false;
+    const productImageIds = new Set((result.orders || []).flatMap((order) =>
+      (order.items || []).map((item) => item.imageId).filter(Boolean)));
     for (const image of result.images || []) {
+      if (!productImageIds.has(image.id)) continue;
       const original = blobFromDataUrl(image.dataUrl);
       if (!original) continue;
       const enhanced = await this.ui.imageEnhancer.get(`${jobId}:${image.id}`, original);
@@ -94,9 +98,13 @@ export class PdfImportUI {
         image.originalDataUrl = image.dataUrl;
         image.dataUrl = await dataUrlFromBlob(enhanced.blob);
         image.enhanced = true;
-      } else if (enhanced.failed) failed = true;
+        image.enhancementMethod = enhanced.method || "unknown";
+      } else if (enhanced.failed) {
+        image.enhancementMethod = "gpt-image-failed";
+        failed = true;
+      }
     }
-    if (failed) result.warnings = [...new Set([...(result.warnings || []), "部分图片本地增强失败，已保留原图。"])];
+    if (failed) result.warnings = [...new Set([...(result.warnings || []), "部分 PDF 商品图 AI 修复失败，已保留原图，不会自动重复调用。"])];
   }
   async addFiles(files) {
     if (this.busy || this.preparing) throw new Error("正在处理文件，请等待本批完成。");
@@ -255,8 +263,10 @@ export class PdfImportUI {
         pageCount: job.result.pageCount, orderCount: job.result.orders.length, extractedAt: new Date().toISOString(),
         attempts: job.result.attempts, text: job.result.sourceText,
         issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
-        imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id], originalFileId: job.originalImageFiles[i.id] || "" })).filter((i) => i.fileId) };
-      const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus, job.originalImageFiles);
+        imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id],
+          originalFileId: job.originalImageFiles[i.id] || "", imageEnhancement: i.enhancementMethod || "" })).filter((i) => i.fileId) };
+      const enhancementMethods = Object.fromEntries(job.result.images.map((image) => [image.id, image.enhancementMethod || ""]));
+      const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus, job.originalImageFiles, enhancementMethods);
       if (job.duplicateOverrides?.has(index)) draft.allowDuplicateOrderNumber = true;
       if (generation !== this.generation) return;
       this.ui.orderForm(overwriteTarget?.id || null, draft, (savedId) => { job.saved.set(index, savedId); }, overwriteTarget ? { overwrite: true } : {});

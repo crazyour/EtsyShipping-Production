@@ -25,14 +25,22 @@ test("enhanced image migration keeps originals while every order reference uses 
     source: { imageChoices: [{ id: "p1-img1", fileId: "IMG-OLD" }] },
     attachments: [{ id: "IMG-OLD", name: "Bookmark", kind: "商品图片" }],
     items: [{ title: "Bookmark", quantity: 1, imageFileId: "IMG-OLD" }] });
-  assert.equal(store.enhanceImages([{ originalId: "IMG-OLD", enhancedId: "IMG-HD" }]), 1);
-  const order = store.data.orders.find((item) => item.id === id);
+  assert.equal(store.enhanceImages([{ originalId: "IMG-OLD", currentId: "IMG-OLD", enhancedId: "IMG-HD",
+    method: "gpt-image-test-medium" }]), 1);
+  let order = store.data.orders.find((item) => item.id === id);
   assert.equal(order.items[0].imageFileId, "IMG-HD");
   assert.equal(order.items[0].originalImageFileId, "IMG-OLD");
+  assert.equal(order.items[0].imageEnhancement, "gpt-image-test-medium");
   assert.equal(order.source.imageChoices[0].fileId, "IMG-HD");
   assert.equal(order.source.imageChoices[0].originalFileId, "IMG-OLD");
   assert.equal(order.attachments[0].id, "IMG-HD");
   assert.deepEqual(new Set(orderFileIds(order)), new Set(["IMG-HD", "IMG-OLD"]));
+  assert.equal(store.enhanceImages([{ originalId: "IMG-OLD", currentId: "IMG-HD", enhancedId: "IMG-OLD",
+    method: "gpt-image-failed" }]), 1);
+  order = store.data.orders.find((item) => item.id === id);
+  assert.equal(order.items[0].imageFileId, "IMG-OLD");
+  assert.equal(order.items[0].imageEnhancement, "gpt-image-failed");
+  assert.equal(order.attachments[0].id, "IMG-OLD");
 });
 
 test("PDF extraction preview switches to the enhanced image and retains the original data", async () => {
@@ -42,9 +50,13 @@ test("PDF extraction preview switches to the enhanced image and retains the orig
     assert.equal(blob.type, "image/png");
     return { enhanced: true, blob: new Blob([Uint8Array.of(1, 2, 3)], { type: "image/png" }) };
   } } });
-  const result = { images: [{ id: "p1-img1", dataUrl: originalDataUrl }], warnings: [] };
+  const result = { orders: [{ items: [{ imageId: "p1-img1" }] }], images: [
+    { id: "p1-img1", dataUrl: originalDataUrl },
+    { id: "unrelated-logo", dataUrl: originalDataUrl },
+  ], warnings: [] };
   await importer.enhanceResultImages(result, "JOB-1");
   assert.equal(result.images[0].originalDataUrl, originalDataUrl);
   assert.equal(result.images[0].dataUrl, "data:image/png;base64,AQID");
   assert.equal(result.images[0].enhanced, true);
+  assert.equal(result.images[1].originalDataUrl, undefined, "unrelated PDF artwork does not incur an image API call");
 });
