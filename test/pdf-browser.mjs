@@ -103,7 +103,8 @@ try {
   await upload();
   await page.getByRole("heading", { name: "发现重复订单", exact: true }).waitFor();
   assert.match(await page.locator("#workDialog").innerText(), /9990001234/);
-  await page.getByRole("button", { name: "继续创建", exact: true }).waitFor();
+  await page.getByRole("button", { name: "仍然新建", exact: true }).waitFor();
+  await page.getByRole("button", { name: "覆盖已有订单", exact: true }).waitFor();
   await page.getByRole("button", { name: "取消", exact: true }).waitFor();
   assert.equal((await shared.service.read()).data.orders.length, 1);
   await page.getByRole("button", { name: "取消", exact: true }).click();
@@ -116,17 +117,18 @@ try {
   assert.match(await page.locator(".pdf-job").last().innerText(), /未记录 · 重复订单/);
   assert.equal((await shared.service.read()).data.orders.length, 1);
   await page.screenshot({ path: "test-output/duplicate-order-dialog.png", fullPage: true });
-  await page.getByRole("button", { name: "继续创建", exact: true }).click();
+  await page.getByRole("button", { name: "覆盖已有订单", exact: true }).click();
   await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
-  assert.equal((await shared.service.read()).data.orders.length, 1, "continuing still requires review and final save");
+  assert.equal((await shared.service.read()).data.orders.length, 1, "overwriting still requires review and final save");
   await page.locator(".pdf-job").last().locator('[data-action="pdf-review"]').click();
+  await page.getByRole("heading", { name: "覆盖已有订单", exact: true }).waitFor();
   await page.locator('[name="sourceConfirmed"]').check();
-  await submit();
-  const afterDuplicateSave = (await shared.service.read()).data;
-  assert.equal(afterDuplicateSave.orders.length, 2, "continuing permits the reviewed duplicate to be saved");
-  const duplicateOrder = afterDuplicateSave.orders.find((row) => row.id !== order.id);
-  await shared.service.mutate({ action: "deleteOrder", args: [duplicateOrder.id], revision: afterDuplicateSave.revision,
-    operationId: "delete-confirmed-duplicate" }, "admin");
+  await page.getByRole("button", { name: "确认覆盖订单", exact: true }).click();
+  await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
+  const afterOverwrite = (await shared.service.read()).data;
+  assert.equal(afterOverwrite.orders.length, 1, "overwriting keeps a single order");
+  assert.equal(afterOverwrite.orders[0].id, order.id, "overwriting preserves the existing internal order ID");
+  assert.equal(afterOverwrite.audit[0].action, "覆盖订单");
   await page.reload();
   await page.locator("#pdfFiles").waitFor();
   assert.equal((await shared.service.read()).data.orders.length, 1, "test cleanup restores the original order only");
@@ -178,6 +180,9 @@ try {
   assert.equal(persisted.items[0].variation, variation); assert.equal(persisted.items[0].customization, customization);
   await close();
   await navigate("shipping");
+  await page.locator("#workspaceSearch").fill("9990001234");
+  assert.equal(await page.locator(".split-view tbody tr").count(), 1);
+  assert.match(await page.locator(".split-view tbody tr").innerText(), /ETSY-9990001234/);
   assert.deepEqual(await page.locator('.shipping-product-details dt').allTextContents(), ["规格", "定制内容", "规格", "定制内容"]);
   assert.deepEqual(await page.locator('.shipping-product .item-specification').allTextContents(), [variation, "未提供"]);
   assert.deepEqual(await page.locator('.shipping-product .item-customization').allTextContents(), [customization, "未填写"]);

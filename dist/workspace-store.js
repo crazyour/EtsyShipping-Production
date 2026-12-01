@@ -573,7 +573,9 @@ export class WorkspaceStore {
   saveOrder(values, id) {
     values = { ...values };
     const allowDuplicateOrderNumber = !id && values.allowDuplicateOrderNumber === true;
+    const overwriteExisting = Boolean(id && values.overwriteExisting === true);
     delete values.allowDuplicateOrderNumber;
+    delete values.overwriteExisting;
     if (Array.isArray(values.items)) {
       if (!values.items.length || values.items.length > 100) throw new Error("每笔订单需要 1–100 条商品明细。");
       values.items = values.items.map((item) => {
@@ -621,7 +623,7 @@ export class WorkspaceStore {
     )
       throw new Error("预估重量不能小于零。");
     const nextId = id || uid("ORD");
-    this.commit(id ? "编辑订单" : "创建订单", nextId, (d) => {
+    this.commit(overwriteExisting ? "覆盖订单" : id ? "编辑订单" : "创建订单", nextId, (d) => {
       const old = d.orders.find((o) => o.id === id);
       if (id && !old) throw new Error("订单不存在。");
       if (old && !["待复核", "待选物流"].includes(old.status))

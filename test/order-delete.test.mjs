@@ -100,3 +100,23 @@ test("duplicate PDF order numbers are acknowledged before any attachments or ord
   assert.equal(fileWrites, 1);
   assert.equal(opened.allowDuplicateOrderNumber, true);
 });
+
+test("a duplicate PDF order can open the editable existing order in overwrite mode", async () => {
+  let overwriteDuplicate, opened, fileWrites = 0;
+  const existing = { id: "ORD-EXISTING", externalId: "0012345678", status: "待复核" };
+  const ui = new PdfImportUI({
+    data: { orders: [existing], skus: [] }, page: "upload", render() {},
+    async fileDb() { fileWrites++; },
+    orderForm(id, draft, _afterSave, options) { opened = { id, draft, options }; },
+    confirmDuplicateOrders(_numbers, _onContinue, onOverwrite) { overwriteDuplicate = onOverwrite; },
+  });
+  const job = { id: "overwrite", result: { orders: [{ externalId: "ETSY-0012345678", store: "Test", items: [] }], images: [], issues: [], warnings: [], attempts: [], sha256: "HASH", pageCount: 1, sourceText: "" }, saved: new Map(), file: { name: "overwrite.pdf" } };
+  ui.jobs = [job];
+  await ui.review("overwrite:0");
+  assert.equal(opened, undefined);
+  await overwriteDuplicate();
+  assert.equal(fileWrites, 1);
+  assert.equal(opened.id, existing.id);
+  assert.equal(opened.options.overwrite, true);
+  assert.equal(opened.draft.allowDuplicateOrderNumber, undefined);
+});

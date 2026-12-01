@@ -29,6 +29,29 @@ test("PDF import preserves all items, original SKUs, images and source across sa
   assert.equal(saved.items.length, 2);
   assert.equal(saved.city, "New City");
 });
+test("overwriting a duplicate PDF order keeps its internal ID and replaces its data", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  const first = draftFromExtraction(extracted(), source, { pic1: "IMG-OLD" });
+  const id = store.saveOrder(first);
+  const orderCount = store.data.orders.length;
+  const originalCreatedAt = store.data.orders.find((order) => order.id === id).createdAt;
+  const replacement = draftFromExtraction(
+    { ...extracted(), recipient: "Updated Buyer", city: "Boston", items: [{ ...extracted().items[0], title: "Updated bells", quantity: 2 }] },
+    { ...source, fileId: "PDF-NEW", sha256: "new-hash" },
+    { pic1: "IMG-NEW" },
+  );
+  const savedId = store.saveOrder({ ...replacement, overwriteExisting: true }, id);
+  const saved = store.data.orders.find((order) => order.id === id);
+  assert.equal(savedId, id);
+  assert.equal(store.data.orders.length, orderCount);
+  assert.equal(saved.recipient, "Updated Buyer");
+  assert.equal(saved.city, "Boston");
+  assert.equal(saved.items[0].title, "Updated bells");
+  assert.equal(saved.source.fileId, "PDF-NEW");
+  assert.equal(saved.createdAt, originalCreatedAt);
+  assert.equal(store.data.audit[0].action, "覆盖订单");
+  assert.equal(saved.overwriteExisting, undefined);
+});
 test("PDF business numbers retain leading zeros, follow corrections and update legacy orders without changing references", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const draft = draftFromExtraction({ ...extracted(), externalId: " 0012345678 " }, source, {});

@@ -9,10 +9,13 @@ import {
   csvParse,
   now,
   uid,
+  normalizePlatformOrderNumber,
 } from "./workspace-store.js";
 import { CloudWorkspaceStore } from "./cloud-workspace.js";
 import { PdfImportUI, orderItems } from "./pdf-import.js";
 import { ImageEnhancer } from "./image-enhance.js";
+import { matchesWorkspaceSearch } from "./workspace-search.js";
+import { validateOrderImage } from "./order-images.js";
 
 export const pages = {
   dashboard: "经营看板",
@@ -244,14 +247,7 @@ export class WorkspaceUI {
     return `<div class="toolbar"><label class="search-box" for="workspaceSearch"><span>搜索</span><input id="workspaceSearch" value="${esc(this.query)}" placeholder="输入编号、名称或关键词"></label>${extra}</div>`;
   }
   matches(row) {
-    return (
-      !this.query ||
-      [...Object.values(row), ...(row.items || []).flatMap((item) => Object.values(item))].some((v) =>
-        String(v ?? "")
-          .toLowerCase()
-          .includes(this.query.toLowerCase()),
-      )
-    );
+    return matchesWorkspaceSearch(row, this.query);
   }
   navigate(page) {
     this.page = page;
@@ -319,12 +315,14 @@ export class WorkspaceUI {
           if (this.store.cloud && openedRevision !== this.store.data.revision) throw new Error("共享数据已更新，请关闭表单并重新打开，核对后再保存。");
           const values = Object.fromEntries(new FormData(form));
           await onSubmit(values, form);
-          this.dialog.close();
-          this.render();
+          if (this.dialog.querySelector("form") === form) {
+            this.dialog.close();
+            this.render();
+          }
         } catch (err) {
           const duplicate = /^\u7cfb\u7edf\u4e2d\u5df2\u5b58\u5728\u76f8\u540c\u8ba2\u5355\u53f7 (.+)\uff0c\u672c\u6b21\u8ba2\u5355\u672a\u8bb0\u5f55\u3002$/.exec(err.message);
           if (duplicate) {
-            this.confirmDuplicateOrders([duplicate[1]], err.continueDuplicate || (async () => {}));
+            this.confirmDuplicateOrders([duplicate[1]], err.continueDuplicate || (async () => {}), err.overwriteDuplicate);
             return;
           }
           const out = form.querySelector("#workError");
@@ -345,18 +343,55 @@ export class WorkspaceUI {
       submit,
     );
   }
-  confirmDuplicateOrders(orderNumbers = [], onContinue = async () => {}) {
+  confirmDuplicateOrders(orderNumbers = [], onContinue = async () => {}, onOverwrite = null) {
     const numbers = [...new Set(orderNumbers.map((number) => String(number || "").trim()).filter(Boolean))];
+    const overwriteTargets = numbers.map((number) => {
+      const normalized = normalizePlatformOrderNumber(number);
+      const matches = this.data.orders.filter((order) => normalizePlatformOrderNumber(order.externalId) === normalized);
+      return matches.length === 1 ? matches[0] : null;
+    });
+    const canOverwrite = typeof onOverwrite === "function" && overwriteTargets.length > 0 &&
+      overwriteTargets.every((order) => order && ["待复核", "待选物流"].includes(order.status));
+    const overwriteNote = canOverwrite
+      ? "选择“覆盖已有订单”后会先打开核对表单；最终保存时保留原订单内部编号，并替换订单资料与附件。"
+      : "仅当每个订单号唯一对应一笔“待复核”或“待选物流”订单时可以覆盖；已进入仓库、已发货或存在多笔同号订单时不可覆盖。";
     this.dialogForm(
       "发现重复订单",
-      `<div class="validation-summary" role="alert"><strong>系统中已存在相同订单号。</strong>${numbers.length ? `<ul>${numbers.map((number) => `<li>${esc(number)}</li>`).join("")}</ul>` : ""}<p>选择“继续创建”会保留两笔相同订单号的订单；选择“取消”则不记录本次上传。</p></div>`,
+      `<div class="validation-summary" role="alert"><strong>系统中已存在相同订单号。</strong>${numbers.length ? `<ul>${numbers.map((number) => `<li>${esc(number)}</li>`).join("")}</ul>` : ""}<p>选择“仍然新建”会保留两笔相同订单号的订单；选择“取消”则不记录本次上传。</p><p>${esc(overwriteNote)}</p></div>`,
       onContinue,
-      "继续创建",
+      "仍然新建",
     );
     queueMicrotask(() => {
       this.dialog.querySelector(".dialog-heading [data-close]")?.remove();
       const cancel = this.dialog.querySelector(".dialog-footer [data-close]");
       cancel.textContent = "取消";
+      const footer = this.dialog.querySelector(".dialog-footer");
+      const create = footer.querySelector('[type="submit"]');
+      const overwrite = document.createElement("button");
+      overwrite.type = "button";
+      overwrite.className = "action-button danger";
+      overwrite.textContent = "覆盖已有订单";
+      overwrite.disabled = !canOverwrite;
+      if (!canOverwrite) overwrite.title = "当前重复订单不可安全覆盖";
+      overwrite.addEventListener("click", async () => {
+        const currentForm = this.dialog.querySelector("form");
+        for (const button of footer.querySelectorAll("button")) button.disabled = true;
+        try {
+          await onOverwrite();
+          if (this.dialog.querySelector("form") === currentForm) {
+            this.dialog.close();
+            this.render();
+          }
+        } catch (error) {
+          const out = this.dialog.querySelector("#workError");
+          out.textContent = error.message;
+          out.hidden = false;
+          out.focus();
+          for (const button of footer.querySelectorAll("button")) button.disabled = false;
+          overwrite.disabled = !canOverwrite;
+        }
+      });
+      create.insertAdjacentElement("afterend", overwrite);
       cancel.focus();
     });
   }
@@ -526,74 +561,136 @@ export class WorkspaceUI {
   itemEditor(item, index, source = {}) {
     const input = (key, label, type = "text", required = false) => `<div class="form-field"><label for="item-${key}-${index}">${label}</label><input id="item-${key}-${index}" data-item-field="${key}" type="${type}" value="${esc(item[key] ?? "")}" ${required ? "required" : ""} ${type === "number" ? `min="${key === "quantity" ? "1" : "0"}" step="${key === "quantity" ? "1" : "any"}"` : 'maxlength="2000"'}></div>`;
     const textarea = (key, label) => `<div class="form-field"><label for="item-${key}-${index}">${label}</label><textarea id="item-${key}-${index}" data-item-field="${key}" rows="3" maxlength="8000">${esc(item[key] ?? "")}</textarea></div>`;
-    return `<fieldset class="order-item-editor"><legend>商品明细</legend>
+    const imageChoices = source.imageChoices || [];
+    const sourcePicker = imageChoices.length ? `<label class="item-image-choice" for="item-image-choice-${index}"><span>PDF 提取图片</span><select id="item-image-choice-${index}" data-item-image-choice>${options([["", "不使用 PDF 图片"], ...imageChoices.map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></label>` : "";
+    return `<fieldset class="order-item-editor"><legend>商品 ${index + 1}</legend>
       <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（原文，可选）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${textarea("variation", "规格（尺寸、颜色等）")}${textarea("customization", "定制内容（刻字、姓名等，可选）")}${input("sku", "SKU（可选）")}
-      <div class="form-field"><label for="item-image-${index}">商品图片</label><select id="item-image-${index}" data-item-field="imageFileId">${options([["", "暂无图片"], ...(source.imageChoices || []).map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></div>
-      <div class="item-editor-preview">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : ""}<button type="button" class="action-button" data-remove-item>移除此商品</button></div></div>
+      <div class="form-field span-2 item-image-field"><span class="item-image-label">商品图片（可选）</span><div class="item-image-controls">${sourcePicker}<label class="file-button">上传图片<input type="file" data-item-image-upload accept="image/png,image/jpeg,.png,.jpg,.jpeg"></label><button type="button" class="action-button" data-remove-item-image ${item.imageFileId ? "" : "hidden"}>移除图片</button></div><input type="hidden" data-item-field="imageFileId" value="${esc(item.imageFileId || "")}"><small class="item-image-help">支持 PNG、JPG，每件商品一张，单张不超过 3 MB。</small></div>
+      <div class="item-editor-preview"><div class="item-image-preview" aria-live="polite">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : '<span class="product-placeholder">暂无图片</span>'}</div><span class="item-image-name">${item.imageFileId ? "已选择商品图片" : "尚未上传"}</span><button type="button" class="action-button danger" data-remove-item>移除此商品</button></div></div>
       <input type="hidden" data-item-field="sourcePage" value="${esc(item.sourcePage || "")}"></fieldset>`;
   }
-  orderForm(id, initial = {}, afterSave = null) {
+  orderForm(id, initial = {}, afterSave = null, options = {}) {
     const row = this.data.orders.find((o) => o.id === id);
-    const values = row || { quantity: 1, amount: 0, currency: "USD", country: "US", ...initial };
+    const overwriteExisting = options.overwrite === true;
+    const blankOrder = Object.fromEntries(this.orderFields().map((definition) => [definition.key, ""]));
+    const baseValues = row
+      ? overwriteExisting ? { ...blankOrder, quantity: 1, amount: 0, currency: "USD", country: "US", ...initial } : row
+      : { quantity: 1, amount: 0, currency: "USD", country: "US", ...initial };
+    const values = { ...baseValues, items: (baseValues.items?.length ? baseValues.items : orderItems(baseValues)).map((item) => ({ ...item })) };
     const multi = Array.isArray(values.items);
+    const pdfOrder = values.sourceType === "pdf";
     const definitions = this.orderFields().filter((f) => !multi || !["product", "quantity", "sku", "variation", "customization"].includes(f.key));
     const storeField = definitions.find((f) => f.key === "store");
     if (values.sourceType === "pdf") Object.assign(storeField, { type: "text" });
     const issues = values.source?.issues || [];
     const source = values.source || {};
     const moneyFields = [field("itemTotal", "商品原价合计", "number", { min: 0 }), field("discount", "折扣金额（正数）", "number", { min: 0 }), field("subtotal", "折后小计", "number", { min: 0 }), field("tax", "税费", "number", { min: 0 }), field("deliveryFee", "配送附加费", "number", { min: 0 }), field("shippingTotal", "买家支付运费", "number", { min: 0 }), field("orderedAt", "下单日期", "date")];
-    this.dialogForm(row ? "编辑订单" : multi ? "核对 PDF 订单" : "手工新建订单",
-      `<p class="notice">核对后保存到${this.store.cloud ? "云端共享工作区，同一管理员账号的其他设备可查看" : "当前浏览器"}。保存后进入待复核；SKU 可留空。</p>
+    const pendingUploads = new Map(), previewUrls = new Map();
+    this.dialogForm(overwriteExisting ? "覆盖已有订单" : row ? "编辑订单" : pdfOrder ? "核对 PDF 订单" : "手工新建订单",
+      `${overwriteExisting ? '<div class="validation-summary" role="alert"><strong>即将覆盖已有订单。</strong><p>请核对本次上传内容。保存后保留原订单内部编号，但订单资料、商品与附件会替换，并重新进入待复核。</p></div>' : ""}<p class="notice">核对后保存到${this.store.cloud ? "云端共享工作区，同一管理员账号的其他设备可查看" : "当前浏览器"}。保存后进入待复核；SKU 可留空。</p>
       ${issues.length ? `<div class="validation-summary" role="status"><strong>请对照原 PDF 检查</strong><ul>${issues.map((i) => `<li>${esc(i.message)}</li>`).join("")}</ul></div>` : ""}
       ${fields(definitions, values)}
       ${multi ? `<h3>商品明细</h3><div id="itemEditors">${values.items.map((item, index) => this.itemEditor(item, index, source)).join("")}</div><button type="button" class="action-button" id="addOrderItem">添加商品</button>
-        <details class="order-extra"><summary>金额明细与下单日期</summary>${fields(moneyFields, values)}</details>` : ""}
+        ${pdfOrder ? `<details class="order-extra"><summary>金额明细与下单日期</summary>${fields(moneyFields, values)}</details>` : ""}` : ""}
       ${source.text ? `<details class="order-extra"><summary>查看 PDF 原文 · ${esc(source.name)}</summary><pre class="source-text">${esc(source.text)}</pre></details>` : ""}
-      ${multi ? '<label class="check-label"><input type="checkbox" name="sourceConfirmed" required>我已对照原 PDF 核对收件地址、每件商品、数量、图片和金额，并处理上述提示</label>' : ""}`,
+      ${pdfOrder ? '<label class="check-label"><input type="checkbox" name="sourceConfirmed" required>我已对照原 PDF 核对收件地址、每件商品、数量、图片和金额，并处理上述提示</label>' : ""}`,
       async (v, form) => {
         let items;
         if (multi) items = [...form.querySelectorAll(".order-item-editor")].map((editor) => Object.fromEntries(
           [...editor.querySelectorAll("[data-item-field]")].map((input) => [input.dataset.itemField, input.value])));
+        const selectedUploads = [...new Set((items || []).map((item) => item.imageFileId).filter((fileId) => pendingUploads.has(fileId)))];
+        await Promise.all(selectedUploads.map((fileId) => {
+          const file = pendingUploads.get(fileId);
+          return this.fileDb("put", { id: fileId, blob: file, name: file.name });
+        }));
         const corrected = { ...values, ...v, ...(items ? { items } : {}),
           attachments: values.attachments || [], ...(source.text ? { source: { ...source, confirmedAt: now(), confirmedBy: this.actor } } : {}) };
-        if (items && source.fileId) corrected.attachments = [
-          { id: source.fileId, name: source.name, kind: "订单 PDF" },
-          ...items.filter((i) => i.imageFileId).map((i) => ({ id: i.imageFileId, name: i.platformSku || i.title, kind: "商品图片" })),
-        ];
+        if (items) {
+          const baseAttachments = (values.attachments || []).filter((attachment) => attachment.kind !== "商品图片");
+          if (source.fileId && !baseAttachments.some((attachment) => attachment.id === source.fileId))
+            baseAttachments.unshift({ id: source.fileId, name: source.name, kind: "订单 PDF" });
+          corrected.attachments = [...baseAttachments, ...items.filter((item) => item.imageFileId).map((item) => ({ id: item.imageFileId, name: item.platformSku || item.title || "商品图片", kind: "商品图片" }))];
+        }
         for (const f of moneyFields) if (f.type === "number" && f.key in corrected)
           corrected[f.key] = corrected[f.key] === "" || corrected[f.key] == null ? null : Number(corrected[f.key]);
         delete corrected.sourceConfirmed;
-        const save = async (allowDuplicateOrderNumber = false) => {
-          const saved = await this.store.saveOrder({ ...corrected, ...(allowDuplicateOrderNumber ? { allowDuplicateOrderNumber: true } : {}) }, id);
-          this.toast("订单已保存，等待复核");
+        const save = async (allowDuplicateOrderNumber = false, targetId = id, overwrite = overwriteExisting) => {
+          const saved = await this.store.saveOrder({ ...corrected, ...(allowDuplicateOrderNumber ? { allowDuplicateOrderNumber: true } : {}), ...(overwrite ? { overwriteExisting: true } : {}) }, targetId);
+          this.toast(overwrite ? "已有订单已覆盖，等待重新复核" : "订单已保存，等待复核");
           this.selection = saved;
           afterSave?.(saved);
         };
         try { await save(); }
         catch (error) {
-          if (/^系统中已存在相同订单号 /.test(error.message)) error.continueDuplicate = () => save(true);
+          if (/^系统中已存在相同订单号 /.test(error.message)) {
+            error.continueDuplicate = () => save(true);
+            const normalized = normalizePlatformOrderNumber(corrected.externalId);
+            const matches = this.data.orders.filter((order) => normalizePlatformOrderNumber(order.externalId) === normalized);
+            if (matches.length === 1 && ["待复核", "待选物流"].includes(matches[0].status))
+              error.overwriteDuplicate = () => save(false, matches[0].id, true);
+          }
           throw error;
         }
-      }, "确认保存订单", true);
+      }, overwriteExisting ? "确认覆盖订单" : "确认保存订单", true);
     queueMicrotask(() => {
       const form = this.dialog.querySelector("form");
       let nextIndex = values.items?.length || 0;
+      const clearPendingImage = (fileId) => {
+        if (!pendingUploads.has(fileId)) return;
+        pendingUploads.delete(fileId);
+        if (previewUrls.has(fileId)) URL.revokeObjectURL(previewUrls.get(fileId));
+        previewUrls.delete(fileId);
+      };
+      const setItemImage = (editor, fileId = "", file = null) => {
+        const value = editor.querySelector('[data-item-field="imageFileId"]');
+        const previous = value.value;
+        if (previous !== fileId) clearPendingImage(previous);
+        value.value = fileId;
+        const preview = editor.querySelector(".item-image-preview");
+        this.releaseImages(preview);
+        preview.replaceChildren();
+        if (file) {
+          pendingUploads.set(fileId, file);
+          const url = URL.createObjectURL(file);
+          previewUrls.set(fileId, url);
+          preview.innerHTML = `<img class="product-thumb" src="${esc(url)}" alt="待上传商品图片">`;
+        } else if (fileId) {
+          preview.innerHTML = `<img class="product-thumb" data-image-file="${esc(fileId)}" alt="商品图片">`;
+          this.hydrateImages(preview);
+        } else preview.innerHTML = '<span class="product-placeholder">暂无图片</span>';
+        editor.querySelector(".item-image-name").textContent = file ? file.name : fileId ? "已选择商品图片" : "尚未上传";
+        editor.querySelector("[data-remove-item-image]").hidden = !fileId;
+        const choice = editor.querySelector("[data-item-image-choice]");
+        if (choice) choice.value = file && ![...choice.options].some((option) => option.value === fileId) ? "" : fileId;
+      };
       form.querySelector("#addOrderItem")?.addEventListener("click", () => {
         form.querySelector("#itemEditors").insertAdjacentHTML("beforeend", this.itemEditor({ quantity: 1 }, nextIndex++, source));
       });
       form.querySelector("#itemEditors")?.addEventListener("click", (event) => {
+        const editor = event.target.closest(".order-item-editor");
+        if (event.target.closest("[data-remove-item-image]")) { setItemImage(editor); return; }
         if (!event.target.closest("[data-remove-item]")) return;
         if (form.querySelectorAll(".order-item-editor").length <= 1) { this.toast("至少保留一件商品。"); return; }
-        event.target.closest(".order-item-editor").remove();
+        clearPendingImage(editor.querySelector('[data-item-field="imageFileId"]').value);
+        this.releaseImages(editor);
+        editor.remove();
       });
       form.querySelector("#itemEditors")?.addEventListener("change", (event) => {
-        if (event.target.dataset.itemField !== "imageFileId") return;
-        const preview = event.target.closest(".order-item-editor").querySelector(".item-editor-preview");
-        this.releaseImages(preview);
-        preview.querySelector("img")?.remove();
-        if (event.target.value) preview.insertAdjacentHTML("afterbegin", `<img class="product-thumb" data-image-file="${esc(event.target.value)}" alt="商品图片">`);
-        this.hydrateImages(preview);
+        const editor = event.target.closest(".order-item-editor");
+        if (event.target.matches("[data-item-image-choice]")) { setItemImage(editor, event.target.value); return; }
+        if (!event.target.matches("[data-item-image-upload]")) return;
+        const file = event.target.files[0];
+        if (!file) return;
+        try {
+          validateOrderImage(file);
+          setItemImage(editor, `IMG-${crypto.randomUUID()}`, file);
+        } catch (error) { this.toast(error.message); }
+        event.target.value = "";
       });
+      this.dialog.addEventListener("close", () => {
+        for (const url of previewUrls.values()) URL.revokeObjectURL(url);
+        previewUrls.clear();
+      }, { once: true });
       this.hydrateImages(this.dialog);
     });
   }

@@ -74,19 +74,34 @@ try {
     city: "Seattle",
     postal: "98101",
     address: "Example Test Road",
-    product: "Browser test bookmark",
-    quantity: 2,
     amount: 24,
     weight: 180,
-    sku: "BM-01",
   });
+  const firstItem = page.locator(".order-item-editor").first();
+  await firstItem.locator('[data-item-field="title"]').fill("Browser test bookmark");
+  await firstItem.locator('[data-item-field="quantity"]').fill("2");
+  await firstItem.locator('[data-item-field="sku"]').fill("BM-01");
+  await firstItem.locator("[data-item-image-upload]").setInputFiles({
+    name: "bookmark.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zt9sAAAAASUVORK5CYII=", "base64"),
+  });
+  assert.equal(await firstItem.locator(".item-image-preview img").count(), 1);
+  await page.locator("#addOrderItem").click();
+  assert.equal(await page.locator(".order-item-editor").count(), 2);
+  const secondItem = page.locator(".order-item-editor").nth(1);
+  await secondItem.locator('[data-item-field="title"]').fill("Second product");
+  await secondItem.locator('[data-item-field="quantity"]').fill("1");
   await submit();
-  const orderId = await page.evaluate(
+  const savedManualOrder = await page.evaluate(
     () =>
       JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).orders.find(
         (o) => o.externalId === "BROWSER-TEST",
-      ).id,
+      ),
   );
+  const orderId = savedManualOrder.id;
+  assert.equal(savedManualOrder.items.length, 2);
+  assert.match(savedManualOrder.items[0].imageFileId, /^IMG-/);
   await navigate("orders");
   await action("order", orderId);
   await page.locator("#review-sku-0").fill("BM-01");
