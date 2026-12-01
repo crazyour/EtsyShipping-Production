@@ -2,16 +2,28 @@ import { normalizePlatformOrderNumber } from "./workspace-store.js";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const button = (label, action, id, primary = false) => `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="pdf-${action}" data-id="${esc(id)}">${esc(label)}</button>`;
+const blobFromDataUrl = (dataUrl) => {
+  const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || "");
+  if (!match) return null;
+  return new Blob([Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0))], { type: match[1] });
+};
+const dataUrlFromBlob = async (blob) => {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 32768)
+    binary += String.fromCharCode(...bytes.subarray(index, index + 32768));
+  return `data:${blob.type};base64,${btoa(binary)}`;
+};
 
 export function orderItems(order) {
   return order.items?.length ? order.items : [{ title: order.product, sku: order.sku || "", platformSku: order.sku || "",
     variation: order.variation || "", customization: order.customization || "", quantity: order.quantity, unitPrice: null }];
 }
 
-export function draftFromExtraction(order, source, imageFiles, skuCatalog = []) {
+export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], originalImageFiles = {}) {
   const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
     quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "", customization: item.customization || "",
-    imageFileId: imageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
+    imageFileId: imageFiles[item.imageId] || "", originalImageFileId: originalImageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
   for (const item of items) {
     if (!item.platformSku.trim()) continue;
     const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
@@ -72,6 +84,20 @@ export class PdfImportUI {
     return matches[0];
   }
   refresh() { if (this.ui.page === "upload") this.ui.render(); }
+  async enhanceResultImages(result, jobId) {
+    let failed = false;
+    for (const image of result.images || []) {
+      const original = blobFromDataUrl(image.dataUrl);
+      if (!original) continue;
+      const enhanced = await this.ui.imageEnhancer.get(`${jobId}:${image.id}`, original);
+      if (enhanced.enhanced) {
+        image.originalDataUrl = image.dataUrl;
+        image.dataUrl = await dataUrlFromBlob(enhanced.blob);
+        image.enhanced = true;
+      } else if (enhanced.failed) failed = true;
+    }
+    if (failed) result.warnings = [...new Set([...(result.warnings || []), "部分图片本地增强失败，已保留原图。"])];
+  }
   async addFiles(files) {
     if (this.busy || this.preparing) throw new Error("正在处理文件，请等待本批完成。");
     if (!this.ui.apiAdmin) throw new Error("请使用站点管理员账号登录后上传 PDF。演练入口不调用付费 API。");
@@ -119,6 +145,8 @@ export class PdfImportUI {
           this.controller = new AbortController();
           const result = await this.ui.request("/api/pdf_extract", { method: "POST", body: job.file,
             headers: { "Content-Type": "application/pdf" }, signal: this.controller.signal });
+          if (generation !== this.generation) break;
+          await this.enhanceResultImages(result, job.id);
           if (generation !== this.generation) break;
           job.result = result;
           job.duplicates = new Set();
@@ -207,13 +235,19 @@ export class PdfImportUI {
         if (generation !== this.generation) return;
       }
       job.imageFiles ||= {};
+      job.originalImageFiles ||= {};
       for (const image of job.result.images) {
         if (job.imageFiles[image.id]) continue;
-        const imageType = /^data:(image\/(?:jpeg|png));base64,[A-Za-z0-9+/=]+$/.exec(image.dataUrl)?.[1];
-        if (!imageType) continue;
-        const binary = Uint8Array.from(atob(image.dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
+        const displayBlob = blobFromDataUrl(image.dataUrl);
+        if (!displayBlob) continue;
+        if (image.originalDataUrl) {
+          const originalBlob = blobFromDataUrl(image.originalDataUrl);
+          const originalId = "ORIG-" + crypto.randomUUID();
+          await this.ui.fileDb("put", { id: originalId, blob: originalBlob, name: `${image.id}-original.${originalBlob.type === "image/png" ? "png" : "jpg"}` });
+          job.originalImageFiles[image.id] = originalId;
+        }
         const fileId = "IMG-" + crypto.randomUUID();
-        await this.ui.fileDb("put", { id: fileId, blob: new Blob([binary], { type: imageType }), name: `${image.id}.${imageType === "image/png" ? "png" : "jpg"}` });
+        await this.ui.fileDb("put", { id: fileId, blob: displayBlob, name: `${image.id}.${displayBlob.type === "image/png" ? "png" : "jpg"}` });
         if (generation !== this.generation) return;
         job.imageFiles[image.id] = fileId;
       }
@@ -221,8 +255,8 @@ export class PdfImportUI {
         pageCount: job.result.pageCount, orderCount: job.result.orders.length, extractedAt: new Date().toISOString(),
         attempts: job.result.attempts, text: job.result.sourceText,
         issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
-        imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id] })).filter((i) => i.fileId) };
-      const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus);
+        imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id], originalFileId: job.originalImageFiles[i.id] || "" })).filter((i) => i.fileId) };
+      const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus, job.originalImageFiles);
       if (job.duplicateOverrides?.has(index)) draft.allowDuplicateOrderNumber = true;
       if (generation !== this.generation) return;
       this.ui.orderForm(overwriteTarget?.id || null, draft, (savedId) => { job.saved.set(index, savedId); }, overwriteTarget ? { overwrite: true } : {});
@@ -239,6 +273,8 @@ export class PdfImportUI {
       if (removed.has(job.fileId)) delete job.fileId;
       for (const [imageId, fileId] of Object.entries(job.imageFiles || {}))
         if (removed.has(fileId)) delete job.imageFiles[imageId];
+      for (const [imageId, fileId] of Object.entries(job.originalImageFiles || {}))
+        if (removed.has(fileId)) delete job.originalImageFiles[imageId];
     }
   }
   async action(action, id) {

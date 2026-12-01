@@ -1,7 +1,7 @@
 import { seedWorkspace, WorkspaceStore, catalogs, uid } from "./workspace-store.js";
 
 export const sharedMethods = ["saveOrder", "review", "reviewOrders", "createShipment", "cancelShipment",
-  "advanceTask", "tracking", "confirmReturn", "saveCatalog", "toggleCatalog", "deleteOrder", "archiveOrder", "saveSettings", "importPrices"];
+  "advanceTask", "tracking", "confirmReturn", "saveCatalog", "toggleCatalog", "deleteOrder", "archiveOrder", "saveSettings", "importPrices", "enhanceImages"];
 
 export function emptyWorkspace() {
   const data = seedWorkspace();

@@ -34,7 +34,7 @@ export class ImageEnhancer {
       const binary = Uint8Array.from(atob(result.dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
       const enhanced = new Blob([binary], { type: "image/png" });
       const check = await createImageBitmap(enhanced);
-      const valid = check.width === width * 4 && check.height === height * 4;
+      const valid = [4, 8].some((scale) => check.width === width * scale && check.height === height * scale);
       check.close();
       if (!valid) throw new Error("Invalid enhanced image dimensions");
       return { blob: enhanced, enhanced: true };

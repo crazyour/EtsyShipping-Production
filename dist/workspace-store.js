@@ -4,7 +4,9 @@ export function orderFileIds(order) {
     order.source?.fileId,
     ...(order.attachments || []).map((file) => file.id),
     ...(order.items || []).map((item) => item.imageFileId),
+    ...(order.items || []).map((item) => item.originalImageFileId),
     ...(order.source?.imageChoices || []).map((image) => image.fileId),
+    ...(order.source?.imageChoices || []).map((image) => image.originalFileId),
   ].filter(Boolean))];
 }
 export const ORDER_CURRENCIES = typeof Intl.supportedValuesOf === "function"
@@ -722,6 +724,35 @@ export class WorkspaceStore {
         const o = d.orders.find((o) => o.id === id);
         this.applyReview(d, id, o?.items?.length ? o.items.map((i) => i.sku) : o?.sku);
       }
+    });
+  }
+  enhanceImages(updates) {
+    if (!Array.isArray(updates) || updates.length > 100 || updates.some((update) =>
+      !update || !/^[\w-]+$/.test(update.originalId || "") || !/^[\w-]+$/.test(update.enhancedId || "") ||
+      update.originalId === update.enhancedId)) throw new Error("图片增强记录无效。");
+    const replacements = new Map(updates.map((update) => [update.originalId, update.enhancedId]));
+    return this.commit("增强商品图片", `${replacements.size} 张`, (data) => {
+      let changed = 0;
+      for (const order of data.orders) {
+        for (const item of order.items || []) {
+          const enhancedId = !item.originalImageFileId && replacements.get(item.imageFileId);
+          if (!enhancedId) continue;
+          item.originalImageFileId = item.imageFileId;
+          item.imageFileId = enhancedId;
+          changed++;
+        }
+        for (const image of order.source?.imageChoices || []) {
+          const enhancedId = !image.originalFileId && replacements.get(image.fileId);
+          if (!enhancedId) continue;
+          image.originalFileId = image.fileId;
+          image.fileId = enhancedId;
+        }
+        for (const attachment of order.attachments || []) {
+          const enhancedId = attachment.kind === "商品图片" && replacements.get(attachment.id);
+          if (enhancedId) attachment.id = enhancedId;
+        }
+      }
+      return changed;
     });
   }
   createShipment(orderId, values) {

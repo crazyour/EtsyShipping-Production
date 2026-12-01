@@ -183,8 +183,11 @@ export class WorkspaceUI {
       if (generation !== this.generation) return;
       this.ready = true;
       this.render();
+      this.enhanceExistingImages().catch((error) => {
+        if (generation === this.generation) this.toast(`历史图片增强暂未完成：${error.message}`);
+      });
       if (this.store.cloud) this.syncTimer = setInterval(() => {
-        if (!document.hidden && !this.dialog.open && !this.store.busy) this.refreshShared().catch(() => {});
+        if (!document.hidden && !this.dialog.open && !this.store.busy && !this.enhancingImages) this.refreshShared().catch(() => {});
       }, 30000);
     } catch (e) {
       if (generation !== this.generation) return;
@@ -230,6 +233,43 @@ export class WorkspaceUI {
       this.render();
       throw e;
     }
+  }
+  async enhanceExistingImages() {
+    if (!this.apiAdmin || this.enhancingImages) return;
+    const generation = this.generation;
+    const candidates = new Map();
+    for (const order of this.data.orders) {
+      for (const item of order.items || [])
+        if (item.imageFileId && !item.originalImageFileId) candidates.set(item.imageFileId, item.title || "商品图片");
+      for (const image of order.source?.imageChoices || [])
+        if (image.fileId && !image.originalFileId) candidates.set(image.fileId, image.id || "PDF 图片");
+    }
+    if (!candidates.size) return;
+    this.enhancingImages = true;
+    const updates = [];
+    let failed = false;
+    try {
+      for (const [originalId, name] of candidates) {
+        if (generation !== this.generation) return;
+        try {
+          const file = await this.fileDb("get", originalId);
+          if (!file?.blob?.type?.startsWith("image/")) continue;
+          const result = await this.imageEnhancer.get(originalId, file.blob);
+          if (result.failed) { failed = true; continue; }
+          if (!result.enhanced) continue;
+          const enhancedId = "IMG-" + crypto.randomUUID();
+          await this.fileDb("put", { id: enhancedId, blob: result.blob, name: `${name}-enhanced.png` });
+          updates.push({ originalId, enhancedId });
+        } catch { failed = true; }
+      }
+      if (generation !== this.generation) return;
+      if (updates.length) {
+        await this.store.enhanceImages(updates);
+        if (generation !== this.generation) return;
+        this.render();
+        this.toast(`已为 ${updates.length} 张历史商品图生成高分辨率版本。`);
+      } else if (failed) this.toast("部分历史图片暂时无法增强，已继续使用原图。");
+    } finally { this.enhancingImages = false; }
   }
   destroy() {
     this.stopSync();
@@ -580,7 +620,7 @@ export class WorkspaceUI {
     const sourcePicker = imageChoices.length ? `<label class="item-image-choice" for="item-image-choice-${index}"><span>PDF 提取图片</span><select id="item-image-choice-${index}" data-item-image-choice>${options([["", "不使用 PDF 图片"], ...imageChoices.map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></label>` : "";
     return `<fieldset class="order-item-editor"><legend>商品 ${index + 1}</legend>
       <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（原文，可选）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${textarea("variation", "规格（尺寸、颜色等）")}${textarea("customization", "定制内容（刻字、姓名等，可选）")}${input("sku", "SKU（可选）")}
-      <div class="form-field span-2 item-image-field"><span class="item-image-label">商品图片（可选）</span><div class="item-image-controls">${sourcePicker}<label class="file-button">上传图片<input type="file" data-item-image-upload accept="image/png,image/jpeg,.png,.jpg,.jpeg"></label><button type="button" class="action-button" data-remove-item-image ${item.imageFileId ? "" : "hidden"}>移除图片</button></div><input type="hidden" data-item-field="imageFileId" value="${esc(item.imageFileId || "")}"><small class="item-image-help">支持 PNG、JPG，每件商品一张，单张不超过 3 MB。</small></div>
+      <div class="form-field span-2 item-image-field"><span class="item-image-label">商品图片（可选）</span><div class="item-image-controls">${sourcePicker}<label class="file-button">上传图片<input type="file" data-item-image-upload accept="image/png,image/jpeg,.png,.jpg,.jpeg"></label><button type="button" class="action-button" data-remove-item-image ${item.imageFileId ? "" : "hidden"}>移除图片</button></div><input type="hidden" data-item-field="imageFileId" value="${esc(item.imageFileId || "")}"><input type="hidden" data-item-field="originalImageFileId" value="${esc(item.originalImageFileId || "")}"><small class="item-image-help">支持 PNG、JPG，每件商品一张，单张不超过 3 MB。</small></div>
       <div class="item-editor-preview"><div class="item-image-preview" aria-live="polite">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : '<span class="product-placeholder">暂无图片</span>'}</div><span class="item-image-name">${item.imageFileId ? "已选择商品图片" : "尚未上传"}</span><button type="button" class="action-button danger" data-remove-item>移除此商品</button></div></div>
       <input type="hidden" data-item-field="sourcePage" value="${esc(item.sourcePage || "")}"></fieldset>`;
   }
@@ -656,11 +696,13 @@ export class WorkspaceUI {
         if (previewUrls.has(fileId)) URL.revokeObjectURL(previewUrls.get(fileId));
         previewUrls.delete(fileId);
       };
-      const setItemImage = (editor, fileId = "", file = null) => {
+      const setItemImage = (editor, fileId = "", file = null, originalFileId = "") => {
         const value = editor.querySelector('[data-item-field="imageFileId"]');
+        const original = editor.querySelector('[data-item-field="originalImageFileId"]');
         const previous = value.value;
         if (previous !== fileId) clearPendingImage(previous);
         value.value = fileId;
+        original.value = originalFileId;
         const preview = editor.querySelector(".item-image-preview");
         this.releaseImages(preview);
         preview.replaceChildren();
@@ -692,7 +734,11 @@ export class WorkspaceUI {
       });
       form.querySelector("#itemEditors")?.addEventListener("change", (event) => {
         const editor = event.target.closest(".order-item-editor");
-        if (event.target.matches("[data-item-image-choice]")) { setItemImage(editor, event.target.value); return; }
+        if (event.target.matches("[data-item-image-choice]")) {
+          const selected = (source.imageChoices || []).find((image) => image.fileId === event.target.value);
+          setItemImage(editor, event.target.value, null, selected?.originalFileId || "");
+          return;
+        }
         if (!event.target.matches("[data-item-image-upload]")) return;
         const file = event.target.files[0];
         if (!file) return;
@@ -805,7 +851,7 @@ export class WorkspaceUI {
         const url = URL.createObjectURL(file.blob);
         this.imageUrls.push(url);
         image.src = url;
-        if (this.apiAdmin && image.hasAttribute("data-enhance")) {
+        if (this.apiAdmin) {
           const result = await this.imageEnhancer.get(image.dataset.imageFile, file.blob);
           if (!image.isConnected || !this.active) continue;
           if (result.failed && !root.dataset.enhanceWarning) {

@@ -108,7 +108,7 @@ try {
     { id: "PICK-IMAGE-0", loaded: true }, { id: "PICK-IMAGE-1", loaded: true },
   ]);
   for (const image of await page.locator("#printSheet img").all()) {
-    assert.equal(await image.evaluate((el) => el.naturalWidth), 300);
+    assert.equal(await image.evaluate((el) => el.naturalWidth), 600);
     assert.equal(await image.getAttribute("data-enhanced"), "1");
     assert.equal(await image.evaluate((el) => getComputedStyle(el).objectFit), "contain");
     const previewBox = await image.boundingBox();
@@ -174,7 +174,7 @@ print(json.dumps([{'text': p.extract_text(), 'images': len(p.images)} for p in P
   await open(); await print.click();
   await page.waitForFunction(() => window.printCalls === 2);
   for (const image of await page.locator("#printSheet img").all())
-    assert.equal(await image.evaluate((el) => el.naturalWidth), 300, "a failed enhancement can be retried on reopening");
+    assert.equal(await image.evaluate((el) => el.naturalWidth), 600, "a failed enhancement can be retried on reopening");
   for (const [index, image] of images.entries())
     assert.equal((await shared.service.getFile(`PICK-IMAGE-${index}`)).base64, image.dataUrl.split(",")[1], "stored originals stay unchanged");
   await close();

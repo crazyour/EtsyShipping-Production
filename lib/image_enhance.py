@@ -10,6 +10,7 @@ from lib.pdf_orders import ImportErrorDetail
 
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_PIXELS = 12_000_000
+MIN_PRINT_LONG_EDGE = 600
 MODEL_PATH = Path(__file__).resolve().parents[1] / "models/fsrcnn/FSRCNN_x4.pb"
 MODEL_SHA256 = "5c68d18db561aed8ead4ffedf1b897ea615baaf60ebf6c35f8e641f8fa4a21bf"
 _lock = Lock()
@@ -58,6 +59,18 @@ def enhance_image(raw):
             background = Image.new("RGBA", picture.size, "white")
             rgb = Image.alpha_composite(background, rgba).convert("RGB")
             result = _upscale(rgb)
+            scale = 4
+            # A 75 px PDF thumbnail only becomes 300 px after one pass, which is
+            # visibly soft when printed at 72 mm. For very small sources, run a
+            # bounded second super-resolution pass and downsample to 8x. This
+            # keeps the printable long edge at least 600 px without processing
+            # already adequate images twice.
+            if max(result.size) < MIN_PRINT_LONG_EDGE:
+                result = _upscale(result)
+                target = (width * 8, height * 8)
+                if result.size != target:
+                    result = result.resize(target, Image.Resampling.LANCZOS)
+                scale = 8
             # Preserve transparency without passing hidden RGB colors into the net.
             if rgba.getextrema()[3][0] < 255:
                 result.putalpha(rgba.getchannel("A").resize(result.size, Image.Resampling.LANCZOS))
@@ -66,7 +79,7 @@ def enhance_image(raw):
             binary = output.getvalue()
             if len(binary) > MAX_IMAGE_BYTES:
                 raise ImportErrorDetail(413, "增强后的图片过大，请使用原图。")
-            return {"enhanced": True, "method": "fsrcnn-x4-v1", "width": result.width, "height": result.height,
+            return {"enhanced": True, "method": f"fsrcnn-x{scale}-v2", "width": result.width, "height": result.height,
                     "dataUrl": "data:image/png;base64," + base64.b64encode(binary).decode()}
     except ImportErrorDetail:
         raise

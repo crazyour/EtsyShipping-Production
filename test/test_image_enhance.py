@@ -24,9 +24,9 @@ class ImageEnhanceTests(unittest.TestCase):
         with patch("urllib.request.urlopen", side_effect=AssertionError("No external image API")):
             result = enhance_image(raw)
         output = Image.open(io.BytesIO(base64.b64decode(result["dataUrl"].split(",")[1])))
-        self.assertEqual(output.size, (300, 200))
-        self.assertEqual(result["method"], "fsrcnn-x4-v1")
-        r, g, b = output.getpixel((140, 100))
+        self.assertEqual(output.size, (600, 400))
+        self.assertEqual(result["method"], "fsrcnn-x8-v2")
+        r, g, b = output.getpixel((280, 200))
         self.assertGreater(r, g); self.assertGreater(g, b)
         self.assertEqual(raw, before)
 
@@ -38,7 +38,7 @@ class ImageEnhanceTests(unittest.TestCase):
         output = Image.open(io.BytesIO(base64.b64decode(results[0]["dataUrl"].split(",")[1])))
         self.assertEqual(output.mode, "RGBA")
         self.assertEqual(output.getpixel((0, 0))[3], 0)
-        self.assertEqual(output.getpixel((140, 100))[3], 255)
+        self.assertEqual(output.getpixel((280, 200))[3], 255)
 
     def test_large_and_tiny_images_keep_original_bytes_without_model_work(self):
         for size in [(900, 600), (300, 200), (1, 1)]:
