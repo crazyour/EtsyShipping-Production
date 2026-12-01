@@ -1,3 +1,5 @@
+import { normalizePlatformOrderNumber } from "./workspace-store.js";
+
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const button = (label, action, id, primary = false) => `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="pdf-${action}" data-id="${esc(id)}">${esc(label)}</button>`;
 
@@ -49,14 +51,20 @@ export class PdfImportUI {
           const issues = job.result.issues.filter((i) => i.orderIndex === index);
           const image = job.result.images.find((i) => i.id === order.items[0]?.imageId);
           const saved = job.saved?.has(index);
-          const duplicate = this.ui.data.orders.some((o) => o.store === order.store && o.externalId === order.externalId);
+          const duplicate = !saved && !job.duplicateOverrides?.has(index) && (job.duplicates?.has(index) || this.isDuplicateOrder(order));
           return `<div class="pdf-order-card">${image ? `<img src="${esc(image.dataUrl)}" alt="商品预览">` : '<div class="product-placeholder" aria-label="没有商品图片">暂无图片</div>'}
             <div class="pdf-order-main"><strong>${esc(order.externalId || "订单号待补充")}</strong><span>${esc(order.store || "店铺待补充")} · ${esc(order.recipient || "收件人待补充")}</span>
             <small>${esc(order.country || "国家待补充")} · ${order.items.length} 种商品 · ${order.items.reduce((sum, i) => sum+(i.quantity || 0), 0)} 件</small>
             <span>${esc(order.currency || "")} ${esc(order.amount ?? "金额待补充")}</span>
             ${issues.length ? `<span class="validation-label">${issues.length} 项待核对</span>` : '<small>未发现明显冲突，仍需核对原文</small>'}</div>
-            ${saved || duplicate ? '<span class="tag good">已保存</span>' : button("核对并保存", "review", `${job.id}:${index}`, true)}</div>`;
+            ${saved ? '<span class="tag good">已保存</span>' : duplicate ? '<span class="tag bad">未记录 · 重复订单</span>' : button("核对并保存", "review", `${job.id}:${index}`, true)}</div>`;
         }).join("")}${!job.result.orders.length ? '<p class="notice">未找到可保存的订单，请使用手工录入。</p>' : ""}` : ""}</article>`;
+  }
+  isDuplicateOrder(order) {
+    const number = normalizePlatformOrderNumber(order?.externalId);
+    return Boolean(number && (this.ui.data?.orders || []).some(
+      (saved) => normalizePlatformOrderNumber(saved.externalId) === number,
+    ));
   }
   refresh() { if (this.ui.page === "upload") this.ui.render(); }
   async addFiles(files) {
@@ -83,6 +91,7 @@ export class PdfImportUI {
     if (this.busy) return;
     this.busy = true;
     const generation = this.generation;
+    const duplicateOrderNumbers = new Set(), duplicateJobs = new Set();
     try {
       for (const job of jobs) {
         if (generation !== this.generation) break;
@@ -96,12 +105,28 @@ export class PdfImportUI {
           job.sha256 = hash;
           // Only mark the entire PDF complete when all its extracted orders were saved.
           const previous = this.ui.data.orders.filter((o) => o.source?.sha256 === hash);
-          if (previous.length && previous.length >= previous[0].source.orderCount) { job.status = "duplicate"; continue; }
+          if (previous.length && previous.length >= previous[0].source.orderCount && !job.confirmedDuplicates) {
+            job.status = "duplicate";
+            duplicateJobs.add(job);
+            for (const order of previous) if (order.externalId) duplicateOrderNumbers.add(order.externalId);
+            continue;
+          }
           this.controller = new AbortController();
           const result = await this.ui.request("/api/pdf_extract", { method: "POST", body: job.file,
             headers: { "Content-Type": "application/pdf" }, signal: this.controller.signal });
           if (generation !== this.generation) break;
           job.result = result;
+          job.duplicates = new Set();
+          job.duplicateOverrides = new Set();
+          result.orders.forEach((order, index) => {
+            if (!this.isDuplicateOrder(order)) return;
+            if (job.confirmedDuplicates) job.duplicateOverrides.add(index);
+            else {
+              job.duplicates.add(index);
+              duplicateJobs.add(job);
+              if (order.externalId) duplicateOrderNumbers.add(order.externalId);
+            }
+          });
           job.status = "ready";
         } catch (error) {
           if (generation !== this.generation) break;
@@ -110,7 +135,22 @@ export class PdfImportUI {
         } finally { this.refresh(); }
       }
     } finally {
-      if (generation === this.generation) { this.busy = false; this.controller = null; this.refresh(); }
+      if (generation === this.generation) {
+        this.busy = false;
+        this.controller = null;
+        this.refresh();
+        if (duplicateOrderNumbers.size) this.ui.confirmDuplicateOrders([...duplicateOrderNumbers], async () => {
+          const retry = [];
+          for (const job of duplicateJobs) {
+            job.confirmedDuplicates = true;
+            job.duplicateOverrides ||= new Set();
+            for (const index of job.duplicates || []) job.duplicateOverrides.add(index);
+            if (job.status === "duplicate" && !job.result) retry.push(job);
+          }
+          this.refresh();
+          if (retry.length) await this.run(retry);
+        });
+      }
     }
   }
   async review(id) {
@@ -121,6 +161,17 @@ export class PdfImportUI {
       const [jobId, indexText] = id.split(":"), index = Number(indexText);
       const job = this.jobs.find((j) => j.id === jobId);
       if (!job?.result?.orders[index] || job.saved.has(index)) return;
+      const order = job.result.orders[index];
+      if (this.isDuplicateOrder(order) && !job.duplicateOverrides?.has(index)) {
+        (job.duplicates ||= new Set()).add(index);
+        this.refresh();
+        this.ui.confirmDuplicateOrders([order.externalId], async () => {
+          (job.duplicateOverrides ||= new Set()).add(index);
+          this.refresh();
+          await this.review(id);
+        });
+        return;
+      }
       if (!job.fileId) {
         job.fileId = "PDF-" + crypto.randomUUID();
         try { await this.ui.fileDb("put", { id: job.fileId, blob: job.file, name: job.file.name }); }
@@ -144,6 +195,7 @@ export class PdfImportUI {
         issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
         imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id] })).filter((i) => i.fileId) };
       const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus);
+      if (job.duplicateOverrides?.has(index)) draft.allowDuplicateOrderNumber = true;
       if (generation !== this.generation) return;
       this.ui.orderForm(null, draft, (savedId) => { job.saved.set(index, savedId); });
     } finally { if (generation === this.generation) this.reviewing = false; }
@@ -153,6 +205,9 @@ export class PdfImportUI {
     this.jobs = this.jobs.filter((job) => !(job.status === "duplicate" && job.sha256 === order.source?.sha256));
     for (const job of this.jobs) {
       for (const [index, savedId] of job.saved) if (savedId === order.id) job.saved.delete(index);
+      for (const index of job.duplicates || [])
+        if (normalizePlatformOrderNumber(job.result?.orders[index]?.externalId) === normalizePlatformOrderNumber(order.externalId))
+          job.duplicates.delete(index);
       if (removed.has(job.fileId)) delete job.fileId;
       for (const [imageId, fileId] of Object.entries(job.imageFiles || {}))
         if (removed.has(fileId)) delete job.imageFiles[imageId];

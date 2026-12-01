@@ -78,3 +78,25 @@ test("logging out during attachment upload cannot reopen a private PDF review di
   ui.reset(); finishUpload(); await review;
   assert.equal(opened, false); assert.equal(ui.jobs.length, 0); assert.equal(ui.reviewing, false);
 });
+
+test("duplicate PDF order numbers are acknowledged before any attachments or orders are recorded", async () => {
+  let fileWrites = 0, opened = false, acknowledged, continueDuplicate;
+  const ui = new PdfImportUI({
+    data: { orders: [{ externalId: "0012345678" }], skus: [] },
+    page: "upload",
+    render() {},
+    async fileDb() { fileWrites++; },
+    orderForm(_id, draft) { opened = draft; },
+    confirmDuplicateOrders(numbers, onContinue) { acknowledged = numbers; continueDuplicate = onContinue; },
+  });
+  const job = { id: "duplicate", result: { orders: [{ externalId: "ETSY-0012345678", items: [] }], images: [], issues: [], warnings: [], attempts: [], sha256: "HASH", pageCount: 1, sourceText: "" }, saved: new Map(), file: { name: "duplicate.pdf" } };
+  ui.jobs = [job];
+  await ui.review("duplicate:0");
+  assert.deepEqual(acknowledged, ["ETSY-0012345678"]);
+  assert.deepEqual([...job.duplicates], [0]);
+  assert.equal(fileWrites, 0);
+  assert.equal(opened, false);
+  await continueDuplicate();
+  assert.equal(fileWrites, 1);
+  assert.equal(opened.allowDuplicateOrderNumber, true);
+});

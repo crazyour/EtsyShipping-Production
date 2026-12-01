@@ -35,6 +35,9 @@ try {
       source: { fileId: "SHARED-PDF", sha256: "delete-test", imageChoices: [{ fileId: "SHARED-IMAGE" }] } };
     const first = store.saveOrder({ ...draft, externalId: "DELETE-FIRST", attachments: [{ id: "FIRST-ONLY", name: "note.pdf" }] });
     const second = store.saveOrder({ ...draft, externalId: "DELETE-SECOND" });
+    const shipping = store.saveOrder({ ...draft, externalId: "DELETE-SHIPPING",
+      items: [{ ...draft.items[0], imageFileId: "" }], source: {} });
+    store.review(shipping, ["BM-01"]);
     store.review(second, ["BM-01"]);
     store.createShipment(second, { preset: "P-01", warehouse: "东京仓", weight: 180 });
     const task = store.data.tasks.find((t) => t.orderId === second);
@@ -53,9 +56,17 @@ try {
         tx.onerror = reject;
       };
     });
-    return { first, second };
+    return { first, second, shipping };
   });
-  await page.reload(); await page.locator("#pdfFiles").waitFor(); await navigate();
+  await page.reload(); await page.locator("#pdfFiles").waitFor();
+  await page.locator('#sidebar [data-page="shipping"]').click();
+  await page.locator('table [data-action="select"][data-id="' + ids.shipping + '"]').click();
+  assert.equal(await page.locator('[data-action="delete-order"][data-id="' + ids.shipping + '"]').count(), 2);
+  await page.locator('table [data-action="delete-order"][data-id="' + ids.shipping + '"]').click();
+  await page.getByRole("button", { name: "确认删除", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector("#workDialog").open);
+  assert.equal((await state()).orders.some((o) => o.id === ids.shipping), false);
+  await navigate();
   await page.waitForFunction(() => [...document.querySelectorAll(".order-card img")].every((image) => image.naturalWidth > 0));
   assert.equal(await page.locator('.order-card [data-action="delete-order"]').count(), 2);
   await page.locator(`.order-card[data-order="${ids.first}"] .order-check`).check();

@@ -28,6 +28,8 @@ export const TASK_STATES = [
 export const now = () => new Date().toISOString();
 export const uid = (prefix) =>
   `${prefix}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+export const normalizePlatformOrderNumber = (value) =>
+  String(value || "").trim().replace(/^ETSY-/i, "").toUpperCase();
 function syncPdfOrderNumbers(data) {
   for (const order of data.orders) {
     if (order.sourceType === "pdf" && typeof order.externalId === "string" && order.externalId.trim())
@@ -570,6 +572,8 @@ export class WorkspaceStore {
   }
   saveOrder(values, id) {
     values = { ...values };
+    const allowDuplicateOrderNumber = !id && values.allowDuplicateOrderNumber === true;
+    delete values.allowDuplicateOrderNumber;
     if (Array.isArray(values.items)) {
       if (!values.items.length || values.items.length > 100) throw new Error("每笔订单需要 1–100 条商品明细。");
       values.items = values.items.map((item) => {
@@ -623,7 +627,19 @@ export class WorkspaceStore {
       if (old && !["待复核", "待选物流"].includes(old.status))
         throw new Error("该订单已进入仓库或已结束，不能编辑。");
       if (
+        !id &&
+        values.sourceType === "pdf" &&
+        !allowDuplicateOrderNumber &&
+        normalizePlatformOrderNumber(values.externalId) &&
+        d.orders.some((o) =>
+          normalizePlatformOrderNumber(o.externalId) === normalizePlatformOrderNumber(values.externalId),
+        )
+      )
+        throw new Error(`系统中已存在相同订单号 ${values.externalId}，本次订单未记录。`);
+      if (
         values.externalId &&
+        !allowDuplicateOrderNumber &&
+        (!old || old.externalId !== values.externalId || old.store !== values.store) &&
         d.orders.some(
           (o) =>
             o.id !== id &&

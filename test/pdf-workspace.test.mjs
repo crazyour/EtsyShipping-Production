@@ -20,7 +20,10 @@ test("PDF import preserves all items, original SKUs, images and source across sa
   assert.equal(saved.items[1].platformSku, "LD-389- ring bells");
   assert.equal(saved.items[1].imageFileId, "IMG-2");
   assert.equal(saved.source.text, "original text");
-  assert.throws(() => store.saveOrder({ ...draft }), /同一店铺/);
+  assert.throws(() => store.saveOrder({ ...draft }), /相同订单号/);
+  const duplicateId = store.saveOrder({ ...draft, allowDuplicateOrderNumber: true });
+  assert.notEqual(duplicateId, id);
+  assert.equal(store.data.orders.find((o) => o.id === duplicateId).allowDuplicateOrderNumber, undefined);
   store.saveOrder({ ...saved, city: "New City" }, id);
   saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
   assert.equal(saved.items.length, 2);
@@ -36,8 +39,16 @@ test("PDF business numbers retain leading zeros, follow corrections and update l
   store.saveOrder({ ...saved, externalId: "0012345679" }, id);
   saved = store.data.orders.find((o) => o.id === id);
   assert.equal(saved.number, "ETSY-0012345679");
-  const other = store.saveOrder({ ...draft, store: "Another Shop", externalId: "0012345679" });
-  assert.notEqual(other, id, "the same platform number in another shop has its own internal ID");
+  const orderCount = store.data.orders.length;
+  assert.throws(
+    () => store.saveOrder({ ...draft, store: "Another Shop", externalId: "ETSY-0012345679" }),
+    /相同订单号/,
+    "PDF uploads reject an existing order number across the whole workspace",
+  );
+  assert.equal(store.data.orders.length, orderCount);
+  const other = store.saveOrder({ ...draft, store: "Another Shop", externalId: "ETSY-0012345679", allowDuplicateOrderNumber: true });
+  assert.notEqual(other, id, "an explicitly confirmed duplicate gets its own internal ID");
+  assert.equal(store.data.orders.find((o) => o.id === other).allowDuplicateOrderNumber, undefined);
   store.review(id, ["BM-01", "NP-01"]);
   store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 500 });
   const legacy = JSON.parse(storage.value);

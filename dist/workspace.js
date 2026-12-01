@@ -298,6 +298,7 @@ export class WorkspaceUI {
   dialogForm(title, body, onSubmit, submit = "保存", wide = false) {
     const openedRevision = this.store.data.revision;
     this.lastFocus = document.activeElement;
+    this.dialog.oncancel = null;
     if (this.dialog.open) {
       this.dialog.close();
       this.releaseImages(this.dialog);
@@ -321,6 +322,11 @@ export class WorkspaceUI {
           this.dialog.close();
           this.render();
         } catch (err) {
+          const duplicate = /^\u7cfb\u7edf\u4e2d\u5df2\u5b58\u5728\u76f8\u540c\u8ba2\u5355\u53f7 (.+)\uff0c\u672c\u6b21\u8ba2\u5355\u672a\u8bb0\u5f55\u3002$/.exec(err.message);
+          if (duplicate) {
+            this.confirmDuplicateOrders([duplicate[1]], err.continueDuplicate || (async () => {}));
+            return;
+          }
           const out = form.querySelector("#workError");
           out.textContent = err.message;
           out.hidden = false;
@@ -338,6 +344,21 @@ export class WorkspaceUI {
       () => fn(),
       submit,
     );
+  }
+  confirmDuplicateOrders(orderNumbers = [], onContinue = async () => {}) {
+    const numbers = [...new Set(orderNumbers.map((number) => String(number || "").trim()).filter(Boolean))];
+    this.dialogForm(
+      "发现重复订单",
+      `<div class="validation-summary" role="alert"><strong>系统中已存在相同订单号。</strong>${numbers.length ? `<ul>${numbers.map((number) => `<li>${esc(number)}</li>`).join("")}</ul>` : ""}<p>选择“继续创建”会保留两笔相同订单号的订单；选择“取消”则不记录本次上传。</p></div>`,
+      onContinue,
+      "继续创建",
+    );
+    queueMicrotask(() => {
+      this.dialog.querySelector(".dialog-heading [data-close]")?.remove();
+      const cancel = this.dialog.querySelector(".dialog-footer [data-close]");
+      cancel.textContent = "取消";
+      cancel.focus();
+    });
   }
   dashboard() {
     const orders = this.data.orders.filter((o) => !o.archived);
@@ -547,10 +568,17 @@ export class WorkspaceUI {
         for (const f of moneyFields) if (f.type === "number" && f.key in corrected)
           corrected[f.key] = corrected[f.key] === "" || corrected[f.key] == null ? null : Number(corrected[f.key]);
         delete corrected.sourceConfirmed;
-        const saved = await this.store.saveOrder(corrected, id);
-        this.toast("订单已保存，等待复核");
-        this.selection = saved;
-        afterSave?.(saved);
+        const save = async (allowDuplicateOrderNumber = false) => {
+          const saved = await this.store.saveOrder({ ...corrected, ...(allowDuplicateOrderNumber ? { allowDuplicateOrderNumber: true } : {}) }, id);
+          this.toast("订单已保存，等待复核");
+          this.selection = saved;
+          afterSave?.(saved);
+        };
+        try { await save(); }
+        catch (error) {
+          if (/^系统中已存在相同订单号 /.test(error.message)) error.continueDuplicate = () => save(true);
+          throw error;
+        }
       }, "确认保存订单", true);
     queueMicrotask(() => {
       const form = this.dialog.querySelector("form");
@@ -752,10 +780,10 @@ export class WorkspaceUI {
             ["业务单号", "收件人", "国家", "操作"],
             rows.map(
               (r) =>
-                `<tr class="${o?.id === r.id ? "selected-row" : ""}"><td>${esc(r.number)}<small>${esc(r.product)}</small></td><td>${esc(r.recipient)}</td><td>${esc(r.country)}</td><td>${btn("选择", "select", r.id)}</td></tr>`,
+                `<tr class="${o?.id === r.id ? "selected-row" : ""}"><td>${esc(r.number)}<small>${esc(r.product)}</small></td><td>${esc(r.recipient)}</td><td>${esc(r.country)}</td><td><div class="row-actions">${btn("选择", "select", r.id)}${deleteOrderButton(r)}</div></td></tr>`,
             ),
           ),
-      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">创建后生成以 DEMO 开头的演练单号，并进入仓库任务，不调用物流商接口。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“我的订单”完成复核。"))}</div>` +
+      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">创建后生成以 DEMO 开头的演练单号，并进入仓库任务，不调用物流商接口。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“我的订单”完成复核。"))}</div>` +
       this.panel(
         "常用物流方案",
         table(
@@ -888,7 +916,7 @@ export class WorkspaceUI {
     const items = orderItems(o);
     const picking = kind === "仓库拣货单";
     const products = picking
-      ? `<section class="picking-products" aria-label="商品图片">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<img class="picking-image" data-enhance data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图">`).join("")}</section>`
+      ? `<section class="picking-products" aria-label="拣货商品与信息">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<article class="picking-product"><img class="picking-image" data-enhance data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图"><div class="picking-details"><h3>${esc(item.title || "未命名商品")}</h3><dl><div><dt>数量</dt><dd>${esc(item.quantity || 0)}</dd></div><div><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd></div><div><dt>规格 / 尺寸</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></div><div><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl></div></article>`).join("")}</section>`
       : table(["SKU", "商品名称", "规格", "定制内容", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td class="item-specification">${esc(i.variation?.trim() ? i.variation : "—")}</td><td class="item-customization">${esc(i.customization?.trim() ? i.customization : "—")}</td><td>${i.quantity}</td></tr>`));
     const content = picking ? products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
     const html = `<div id="printSheet" class="print-sheet${picking ? " picking-sheet" : ""}">${content}</div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}${picking ? "" : '<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p>'}</div>`;

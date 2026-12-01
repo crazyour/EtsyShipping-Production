@@ -31,8 +31,8 @@ async function mutate(action, args) {
   return shared.service.mutate({ action, args, revision: data.revision, operationId: randomUUID() }, "admin");
 }
 const order = await mutate("saveOrder", [{ ...exampleOrder, externalId: "0012345678", giftMessage: "A gift for you!", items: [
-  { title: "Red product", sku: "RED-01", quantity: 4, variation: "Red / Large", imageFileId: "PICK-IMAGE-0" },
-  { title: "Blue product", sku: "BLUE-02", quantity: 3, variation: "Blue / Small", imageFileId: "PICK-IMAGE-1" },
+  { title: "Red product", sku: "RED-01", quantity: 4, variation: "Red / Large / 20 x 8 cm", customization: "Engrave: Alice", imageFileId: "PICK-IMAGE-0" },
+  { title: "Blue product", sku: "BLUE-02", quantity: 3, variation: "Blue / Small / 15 x 6 cm", customization: "Name: Bob", imageFileId: "PICK-IMAGE-1" },
   { title: "Product without photo", sku: "", quantity: 1 },
   { title: "Third photo", sku: "", quantity: 1, imageFileId: "PICK-IMAGE-0" },
 ] }]);
@@ -91,7 +91,9 @@ try {
   await page.locator('#sidebar [data-page="warehouse"]').click();
   await open();
   assert.equal(await page.locator("#printSheet img").count(), 2, "only the first two product images appear");
-  assert.equal((await page.locator("#printSheet").innerText()).trim(), "", "the picking sheet contains no text");
+  assert.equal(await page.locator("#printSheet .picking-product").count(), 2);
+  assert.match(await page.locator("#printSheet .picking-product").nth(0).innerText(), /Red product[\s\S]*数量[\s\S]*4[\s\S]*RED-01[\s\S]*20 x 8 cm[\s\S]*Engrave: Alice/);
+  assert.match(await page.locator("#printSheet .picking-product").nth(1).innerText(), /Blue product[\s\S]*数量[\s\S]*3[\s\S]*BLUE-02[\s\S]*15 x 6 cm[\s\S]*Name: Bob/);
   const print = page.locator('[data-action="system-print"]');
   await print.click();
   assert.equal(await print.isDisabled(), true);
@@ -109,9 +111,24 @@ try {
     assert.equal(await image.evaluate((el) => el.naturalWidth), 300);
     assert.equal(await image.getAttribute("data-enhanced"), "1");
     assert.equal(await image.evaluate((el) => getComputedStyle(el).objectFit), "contain");
-    assert.ok((await image.boundingBox()).width >= 280);
+    const previewBox = await image.boundingBox();
+    assert.ok(previewBox.width >= 190 && previewBox.width <= 200.5, "preview images use the compact 200px size");
   }
+  const previewImages = await page.locator("#printSheet .picking-image").evaluateAll((elements) => elements.map((element) => {
+    const box = element.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, center: box.left + box.width / 2 };
+  }));
+  assert.ok(previewImages[1].top > previewImages[0].bottom, "preview images are stacked vertically");
+  assert.ok(Math.abs(previewImages[0].center - previewImages[1].center) < 1, "preview images share one centered column");
   await page.locator("#printSheet").screenshot({ path: "test-output/picking-desktop.png" });
+  await page.emulateMedia({ media: "print" });
+  const printedBoxes = await page.locator("#printArea .picking-image").evaluateAll((elements) => elements.map((element) => {
+    const box = element.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, center: box.left + box.width / 2 };
+  }));
+  assert.ok(printedBoxes[1].top > printedBoxes[0].bottom, "printed images are stacked vertically");
+  assert.ok(Math.abs(printedBoxes[0].center - printedBoxes[1].center) < 1, "printed images share one centered column");
+  await page.emulateMedia({ media: "screen" });
   await page.pdf({ path: "test-output/picking-print.pdf", format: "A4", printBackground: true, preferCSSPageSize: true });
   const pdfPages = JSON.parse(execFileSync(process.env.PYTHON_BIN || "python3", ["-c", `
 import json
@@ -119,7 +136,10 @@ from pypdf import PdfReader
 print(json.dumps([{'text': p.extract_text(), 'images': len(p.images)} for p in PdfReader('test-output/picking-print.pdf').pages]))
 `], { encoding: "utf8" }));
   assert.equal(pdfPages.length, 1, "both images fit on one print page");
-  assert.equal(pdfPages[0].text.trim(), "", "no text is printed");
+  assert.match(pdfPages[0].text, /Red product/);
+  assert.match(pdfPages[0].text, /20 x 8 cm/);
+  assert.match(pdfPages[0].text, /Blue product/);
+  assert.match(pdfPages[0].text, /15 x 6 cm/);
   assert.equal(pdfPages[0].images, 2, "both images are embedded in the printed PDF");
   await page.setViewportSize({ width: 375, height: 812 });
   await page.locator("#printSheet .picking-image").first().scrollIntoViewIfNeeded();

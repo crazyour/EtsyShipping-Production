@@ -23,6 +23,7 @@ variation='Size: 20 x 8 cm\nColor: Gold'
 customization='Engrave: <Taylor>\nDate: 2026-12-01'
 raw=pdf_bytes(variation=variation, customization=customization)
 Path('test-output/fixture.pdf').write_bytes(raw)
+Path('test-output/fixture-duplicate.pdf').write_bytes(raw + b'\n% alternate duplicate upload\n')
 extracted=order()
 extracted['items'][0].update(variation=variation, customization=customization)
 r=process_pdf(raw, lambda document, model, feedback=None: ([extracted], {'model':model,'inputTokens':100,'outputTokens':100}))
@@ -57,7 +58,7 @@ const navigate = async (name) => {
   await page.locator(`#sidebar [data-page="${name}"]`).click();
 };
 const close = async () => { await page.locator("#workDialog [data-close]").first().click(); await page.waitForFunction(() => !document.querySelector("#workDialog").open); };
-const upload = () => page.locator("#pdfFiles").setInputFiles("test-output/fixture.pdf");
+const upload = (path = "test-output/fixture.pdf") => page.locator("#pdfFiles").setInputFiles(path);
 const submit = async () => { await page.locator('#workForm [type="submit"]').click(); await page.waitForFunction(() => !document.querySelector("#workDialog").open); };
 try {
   await page.goto(base);
@@ -100,8 +101,35 @@ try {
   assert.equal(order.giftMessage, giftMessage); assert.equal(order.isGift, false);
   assert.equal(order.items[0].variation, variation); assert.equal(order.items[0].customization, customization);
   await upload();
+  await page.getByRole("heading", { name: "发现重复订单", exact: true }).waitFor();
+  assert.match(await page.locator("#workDialog").innerText(), /9990001234/);
+  await page.getByRole("button", { name: "继续创建", exact: true }).waitFor();
+  await page.getByRole("button", { name: "取消", exact: true }).waitFor();
+  assert.equal((await shared.service.read()).data.orders.length, 1);
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
   await page.getByText("此 PDF 已保存在当前工作区，未再次调用模型。").waitFor();
   assert.equal(extractionCalls, 2);
+  await upload("test-output/fixture-duplicate.pdf");
+  await page.getByRole("heading", { name: "发现重复订单", exact: true }).waitFor();
+  assert.equal(extractionCalls, 3, "a different PDF is extracted before its duplicate order number is known");
+  assert.match(await page.locator(".pdf-job").last().innerText(), /未记录 · 重复订单/);
+  assert.equal((await shared.service.read()).data.orders.length, 1);
+  await page.screenshot({ path: "test-output/duplicate-order-dialog.png", fullPage: true });
+  await page.getByRole("button", { name: "继续创建", exact: true }).click();
+  await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
+  assert.equal((await shared.service.read()).data.orders.length, 1, "continuing still requires review and final save");
+  await page.locator(".pdf-job").last().locator('[data-action="pdf-review"]').click();
+  await page.locator('[name="sourceConfirmed"]').check();
+  await submit();
+  const afterDuplicateSave = (await shared.service.read()).data;
+  assert.equal(afterDuplicateSave.orders.length, 2, "continuing permits the reviewed duplicate to be saved");
+  const duplicateOrder = afterDuplicateSave.orders.find((row) => row.id !== order.id);
+  await shared.service.mutate({ action: "deleteOrder", args: [duplicateOrder.id], revision: afterDuplicateSave.revision,
+    operationId: "delete-confirmed-duplicate" }, "admin");
+  await page.reload();
+  await page.locator("#pdfFiles").waitFor();
+  assert.equal((await shared.service.read()).data.orders.length, 1, "test cleanup restores the original order only");
   await navigate("orders");
   await page.locator("#workspaceSearch").fill("9990001234");
   const card = page.locator(".order-card");
