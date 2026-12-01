@@ -292,7 +292,7 @@ function renderLive() {
         : '<div class="empty-state"><h2>暂无生产记录</h2></div>';
   }
   $("#pageContent").innerHTML =
-    `<header class="page-heading"><div><h1>${esc(pages[state.page])}</h1><p>当前账号授权范围内的生产数据</p></div></header><section class="section">${body}</section>`;
+    `<header class="page-heading"><h1>${esc(pages[state.page])}</h1></header><section class="section">${body}</section>`;
 }
 function leaveApp() {
   clearSession();

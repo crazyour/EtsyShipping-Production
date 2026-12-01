@@ -28,14 +28,11 @@ export class PdfImportUI {
   constructor(ui) { this.ui = ui; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.generation = 0; this.controller = null; this.error = ""; }
   reset() { this.controller?.abort(); this.generation++; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.error = ""; }
   render() {
-    return this.ui.heading("上传 PDF", "上传订单文件，自动提取后逐笔核对并保存。", button("手工录入", "manual", "")) +
+    return this.ui.heading("上传 PDF", button("手工录入", "manual", "")) +
       (this.error ? `<p class="form-error" role="alert">${esc(this.error)}</p>` : "") +
       `<section class="section"><div class="pdf-dropzone" aria-busy="${this.busy}">
-        <div class="pdf-file-mark" aria-hidden="true">PDF</div><h2>把订单 PDF 拖到这里</h2>
-        <p>自动读取收件资料、商品明细和图片。支持一次选择多份文件。</p>
+        <div class="pdf-file-mark" aria-hidden="true">PDF</div>
         <label class="file-button ${this.busy ? "is-disabled" : ""}">选择 PDF 文件<input id="pdfFiles" type="file" accept=".pdf,application/pdf" multiple ${this.busy ? "disabled" : ""}></label>
-        <small>文字型 PDF · 每份最多 3 MB / 30 页 · 每批最多 10 份</small>
-        <p class="muted">自动整理订单资料；保存前请核对地址、商品和金额。</p>
       </div></section>` +
       (this.jobs.length ? `<section class="section"><div class="section-head"><h2>本次提取</h2><span role="status">${this.busy ? "正在依次处理文件…" : "请选择订单核对"}</span></div>
         <div class="pdf-jobs">${this.jobs.map((job) => this.jobCard(job)).join("")}</div></section>` : "");

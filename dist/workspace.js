@@ -234,8 +234,8 @@ export class WorkspaceUI {
   get data() {
     return this.store.data;
   }
-  heading(title, subtitle, actions = "") {
-    return `<header class="page-heading"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div><div class="page-actions">${actions}</div></header>`;
+  heading(title, actions = "") {
+    return `<header class="page-heading"><h1>${esc(title)}</h1><div class="page-actions">${actions}</div></header>`;
   }
   panel(title, body, actions = "") {
     return `<section class="section"><div class="section-head"><h2>${esc(title)}</h2><div class="page-actions">${actions}</div></div>${body}</section>`;
@@ -391,7 +391,6 @@ export class WorkspaceUI {
     return (
       this.heading(
         "经营看板",
-        "订单识别、物流制单与仓库协作",
         btn("客户看板", "customer-report") +
           btn("新建订单", "new-order", "", true),
       ) +
@@ -475,11 +474,7 @@ export class WorkspaceUI {
     const count = Math.max(1, Math.ceil(rows.length / 15));
     this.pageNumber = Math.min(this.pageNumber, count);
     return (
-      this.heading(
-        "我的订单",
-        "查看已保存的订单，核对资料并跟进处理进度。",
-        btn("导出订单", "export-orders"),
-      ) +
+      this.heading("我的订单", btn("导出订单", "export-orders")) +
       this.panel(
         "订单列表",
         this.toolbar(
@@ -769,10 +764,7 @@ export class WorkspaceUI {
     );
     const o = rows.find((o) => o.id === this.selection) || rows[0];
     return (
-      this.heading(
-        "待选择物流",
-        "选择订单，核对收件人和包裹，再选择物流渠道与发货仓库。",
-      ) +
+      this.heading("待选择物流") +
       `<div class="split-view">${this.panel(
         "待处理订单",
         this.toolbar() +
@@ -843,7 +835,6 @@ export class WorkspaceUI {
     return (
       this.heading(
         "仓库与打印",
-        "领取任务，核对商品、称重、打印和交运。",
         btn("打印机设置", "printer") + btn("扫描 / 输入任务号", "scan"),
       ) +
       `<div class="status-chips">${TASK_STATES.map((s) => `<button data-action="filter" data-id="${s}" class="${this.filter === s ? "active" : ""}">${s} <b>${this.data.tasks.filter((t) => t.status === s).length}</b></button>`).join("")}${btn("全部", "filter")}</div>` +
@@ -982,10 +973,7 @@ export class WorkspaceUI {
         (!this.filter || s.status === this.filter),
     );
     return (
-      this.heading(
-        "物流状态与异常",
-        "查看演练物流单、记录人工轨迹和异常处理结果。",
-      ) +
+      this.heading("物流状态与异常") +
       this.panel(
         "物流订单",
         this.toolbar(
@@ -1023,10 +1011,7 @@ export class WorkspaceUI {
   }
   returns() {
     return (
-      this.heading(
-        "Etsy 人工回填",
-        "复制追踪信息，在原订单平台完成填写后，再回到这里确认。",
-      ) +
+      this.heading("Etsy 人工回填") +
       `<div class="notice">不会自动写回 Etsy。演练追踪号不可填写到真实订单。</div>` +
       this.panel(
         "人工回填任务",
@@ -1051,10 +1036,7 @@ export class WorkspaceUI {
   catalogPage() {
     const key = this.tab;
     return (
-      this.heading(
-        "业务设置",
-        "维护店铺、仓库、物流方案、SKU、打印模板与价格。",
-      ) +
+      this.heading("业务设置") +
       this.catalogTabs(
         ["stores", "warehouses", "presets", "skus", "templates", "prices"],
         key,
@@ -1109,7 +1091,7 @@ export class WorkspaceUI {
   }
   settings() {
     return (
-      this.heading("连接与安全", "当前站点与订单资料存储状态。") +
+      this.heading("连接与安全") +
       this.panel(
         "当前连接",
         `<div class="panel-padding"><dl class="detail-grid"><dt>运行方式</dt><dd>Vercel / 浏览器工作台</dd><dt>当前账号</dt><dd>${esc(this.actor)}</dd><dt>当前模式</dt><dd>PDF 半自动导入，${this.store.cloud ? "管理员账号共享订单" : "本机演练"}</dd><dt>原生产服务器</dt><dd>${esc(this.meta?.upstream || "未配置")}</dd><dt>数据保存</dt><dd>${this.store.cloud ? "订单、设置、PDF 和图片均保存到服务端" : "订单与设置：localStorage；PDF 与图片：IndexedDB"}</dd><dt>账号密码</dt><dd>由 Vercel 服务端验证，不保存到本机工作区</dd></dl><p class="notice">${this.store.cloud ? "同一管理员账号在不同设备共享订单，页面每 30 秒检查更新，也可点击顶部刷新。编辑期间暂停自动刷新；旧浏览器订单会在登录时迁入，原本地数据保留。" : "当前为本机演练，资料仅保存在此浏览器；请定期导出备份。"}</p><div class="page-actions">${btn("导出备份", "backup")}${btn("打印设置", "printer")}</div></div>`,
