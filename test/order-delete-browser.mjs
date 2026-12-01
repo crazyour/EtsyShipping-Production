@@ -30,7 +30,7 @@ try {
     const { WorkspaceStore } = await import("/workspace-store.js");
     const store = new WorkspaceStore(localStorage, "admin");
     const draft = { store: "Delete Test Shop", recipient: "Example Buyer", country: "US", city: "Seattle", postal: "98101",
-      address: "100 Example Street", quantity: 1, amount: 12, currency: "USD", sourceType: "pdf",
+      address: "100 Example Street", quantity: 1, amount: 12, currency: "USD", stockStatus: "有货", sourceType: "pdf",
       items: [{ title: "Bookmark", quantity: 1, unitPrice: 12, sku: "BM-01", imageFileId: "SHARED-IMAGE" }],
       source: { fileId: "SHARED-PDF", sha256: "delete-test", imageChoices: [{ fileId: "SHARED-IMAGE" }] } };
     const first = store.saveOrder({ ...draft, externalId: "DELETE-FIRST", attachments: [{ id: "FIRST-ONLY", name: "note.pdf" }] });

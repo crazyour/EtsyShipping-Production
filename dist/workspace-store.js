@@ -17,6 +17,7 @@ export const ORDER_STATES = [
   "已发货",
   "已取消",
 ];
+export const STOCK_STATES = ["有货", "缺货"];
 export const TASK_STATES = [
   "待领取",
   "拣货中",
@@ -35,6 +36,10 @@ function syncPdfOrderNumbers(data) {
     if (order.sourceType === "pdf" && typeof order.externalId === "string" && order.externalId.trim())
       order.number = `ETSY-${order.externalId.trim().replace(/^ETSY-/i, "")}`;
   }
+}
+function syncOrderDefaults(data) {
+  for (const order of data.orders || [])
+    if (!Object.hasOwn(order, "stockStatus")) order.stockStatus = "有货";
 }
 const field = (key, label, type = "text", options = {}) => ({
   key,
@@ -166,6 +171,7 @@ export function seedWorkspace() {
       amount: 48,
       currency: "USD",
       weight: 180,
+      stockStatus: "有货",
       status: "待复核",
     },
     {
@@ -185,6 +191,7 @@ export function seedWorkspace() {
       amount: 32,
       currency: "EUR",
       weight: 240,
+      stockStatus: "有货",
       status: "待选物流",
     },
     {
@@ -204,6 +211,7 @@ export function seedWorkspace() {
       amount: 29,
       currency: "GBP",
       weight: 320,
+      stockStatus: "有货",
       status: "仓库处理中",
     },
     {
@@ -223,6 +231,7 @@ export function seedWorkspace() {
       amount: 54,
       currency: "USD",
       weight: 280,
+      stockStatus: "有货",
       status: "已发货",
     },
   ].map((o) => ({
@@ -465,6 +474,7 @@ export class WorkspaceStore {
     this.actor = actor;
     const raw = storage.getItem(STORAGE_KEY);
     this.data = raw ? JSON.parse(raw) : seedWorkspace();
+    syncOrderDefaults(this.data);
     this.validate(this.data);
     syncPdfOrderNumbers(this.data);
   }
@@ -504,7 +514,8 @@ export class WorkspaceStore {
           !Number.isInteger(o.quantity) ||
           o.quantity < 1 ||
           !Number.isFinite(o.amount) ||
-          !ORDER_STATES.includes(o.status),
+          !ORDER_STATES.includes(o.status) ||
+          !STOCK_STATES.includes(o.stockStatus ?? "有货"),
       )
     )
       throw new Error("工作区订单数据无效。");
@@ -551,6 +562,7 @@ export class WorkspaceStore {
       throw new Error("其他标签页已更新数据，请刷新后再操作。");
     const draft = structuredClone(this.data);
     const result = fn(draft);
+    syncOrderDefaults(draft);
     syncPdfOrderNumbers(draft);
     draft.audit.unshift({
       id: uid("LOG"),
@@ -617,6 +629,8 @@ export class WorkspaceStore {
       throw new Error("国家使用两位代码，例如 US、GB。");
     if (!ORDER_CURRENCIES.includes(values.currency))
       throw new Error("请选择支持的币种。");
+    if (!STOCK_STATES.includes(values.stockStatus))
+      throw new Error("请选择库存状态：有货或缺货。");
     if (
       !Number.isFinite(Number(values.weight || 0)) ||
       Number(values.weight || 0) < 0

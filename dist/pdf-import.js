@@ -17,7 +17,7 @@ export function draftFromExtraction(order, source, imageFiles, skuCatalog = []) 
     const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
     if (matches.length === 1) item.sku = matches[0].code;
   }
-  return { ...order, items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
+  return { ...order, stockStatus: order.stockStatus || "", items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
     quantity: items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0), weight: 0,
     notes: order.notes || "", sourceType: "pdf", synthetic: false, source,
     attachments: [{ id: source.fileId, name: source.name, kind: "订单 PDF" },

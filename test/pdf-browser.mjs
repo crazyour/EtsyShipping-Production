@@ -87,6 +87,7 @@ try {
   assert.equal(await page.locator('[data-item-field="sku"]').nth(1).inputValue(), "");
   assert.equal(await page.locator("#field-store").inputValue(), "Test Shop");
   assert.equal(await page.locator("#field-state").inputValue(), "Colorado");
+  await page.locator("#field-stockStatus").selectOption("缺货");
   await page.locator("#field-address2").fill("Unit 20");
   const giftField = page.getByLabel("Gift message（礼品留言，可选）", { exact: true });
   assert.equal(await giftField.inputValue(), "", "PDF without gift text still shows the field");
@@ -99,6 +100,7 @@ try {
   assert.equal(order.address2, "Unit 20");
   assert.equal(order.number, "ETSY-9990001234");
   assert.equal(order.giftMessage, giftMessage); assert.equal(order.isGift, false);
+  assert.equal(order.stockStatus, "缺货");
   assert.equal(order.items[0].variation, variation); assert.equal(order.items[0].customization, customization);
   await upload();
   await page.getByRole("heading", { name: "发现重复订单", exact: true }).waitFor();
@@ -122,6 +124,7 @@ try {
   assert.equal((await shared.service.read()).data.orders.length, 1, "overwriting still requires review and final save");
   await page.locator(".pdf-job").last().locator('[data-action="pdf-review"]').click();
   await page.getByRole("heading", { name: "覆盖已有订单", exact: true }).waitFor();
+  await page.locator("#field-stockStatus").selectOption("缺货");
   await page.locator('[name="sourceConfirmed"]').check();
   await page.getByRole("button", { name: "确认覆盖订单", exact: true }).click();
   await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
@@ -134,6 +137,8 @@ try {
   assert.equal((await shared.service.read()).data.orders.length, 1, "test cleanup restores the original order only");
   await navigate("orders");
   await page.locator("#workspaceSearch").fill("9990001234");
+  assert.match(await page.locator('.stock-filter-panel [data-id="缺货"]').innerText(), /缺货\s+1/);
+  await page.locator('.stock-filter-panel [data-id="缺货"]').click();
   const card = page.locator(".order-card");
   await card.locator("img").waitFor();
   await page.waitForFunction(() => document.querySelector(".order-card img")?.naturalWidth > 0);

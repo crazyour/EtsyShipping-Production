@@ -4,6 +4,7 @@ import {
   catalogs,
   ORDER_STATES,
   ORDER_CURRENCIES,
+  STOCK_STATES,
   TASK_STATES,
   csvEncode,
   csvParse,
@@ -48,6 +49,8 @@ const date = (v) =>
     : "—";
 const tag = (v) =>
   `<span class="tag ${/异常|取消|失败|停用/.test(v) ? "bad" : /完成|签收|发货|启用|回填$/.test(v) && !v.startsWith("待") ? "good" : "warn"}">${esc(v || "未设置")}</span>`;
+const stockTag = (value) =>
+  `<span class="tag ${value === "有货" ? "good" : "bad"}">${esc(value || "有货")}</span>`;
 const btn = (label, action, id = "", primary = false) =>
   `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
@@ -108,6 +111,7 @@ export class WorkspaceUI {
     this.filter = "";
     this.storeFilter = "";
     this.countryFilter = "";
+    this.stockFilter = "";
     this.pageNumber = 1;
     this.selected = new Set();
     this.clickHandler = (e) => {
@@ -255,6 +259,7 @@ export class WorkspaceUI {
     this.filter = "";
     this.storeFilter = "";
     this.countryFilter = "";
+    this.stockFilter = "";
     this.selection = "";
     this.pageNumber = 1;
     this.selected.clear();
@@ -477,12 +482,13 @@ export class WorkspaceUI {
         "商品 / SKU",
         "数量",
         "订单状态",
+        "库存状态",
         "当前处理人",
         "操作",
       ],
       rows.map(
         (o, i) =>
-          `<tr data-order="${esc(o.id)}"><td>${selectable ? `<input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.number)}" ${this.selected.has(o.id) ? "checked" : ""}>` : i + 1}</td><td><button class="cell-link" data-action="order" data-id="${esc(o.id)}">${esc(o.number)}</button><small>${esc(o.externalId || "未填写平台单号")}</small></td><td>${esc(o.store)}<small>${esc(o.recipient)}</small></td><td>${esc(o.country)}</td><td>${esc(o.product)}<small>${esc(o.sku || "未填写 SKU")}</small></td><td>${o.quantity}</td><td>${tag(o.status)}</td><td>${esc(o.handler || "未分配")}</td><td><button class="row-button" data-action="order" data-id="${esc(o.id)}">查看 / 复核</button></td></tr>`,
+          `<tr data-order="${esc(o.id)}"><td>${selectable ? `<input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.number)}" ${this.selected.has(o.id) ? "checked" : ""}>` : i + 1}</td><td><button class="cell-link" data-action="order" data-id="${esc(o.id)}">${esc(o.number)}</button><small>${esc(o.externalId || "未填写平台单号")}</small></td><td>${esc(o.store)}<small>${esc(o.recipient)}</small></td><td>${esc(o.country)}</td><td>${esc(o.product)}<small>${esc(o.sku || "未填写 SKU")}</small></td><td>${o.quantity}</td><td>${tag(o.status)}</td><td>${stockTag(o.stockStatus)}</td><td>${esc(o.handler || "未分配")}</td><td><button class="row-button" data-action="order" data-id="${esc(o.id)}">查看 / 复核</button></td></tr>`,
       ),
     );
   }
@@ -490,17 +496,19 @@ export class WorkspaceUI {
     if (!rows.length) return empty("暂无符合条件的订单", "上传 PDF 并核对保存后，订单会显示在这里。");
     return `<div class="order-cards">${rows.map((o) => {
       const items = orderItems(o), first = items[0];
-      return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label>${tag(o.status)}</header>
+      return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags">${stockTag(o.stockStatus)}${tag(o.status)}</div></header>
         <div class="order-card-body">${first.imageFileId ? `<img class="product-thumb" data-image-file="${esc(first.imageFileId)}" alt="${esc(first.title)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
         <div class="order-card-items">${items.map((item) => `<p><span>${esc(item.platformSku || item.sku || item.title)}</span><strong>× ${item.quantity}</strong></p>`).join("")}</div>
         <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions">${btn("查看 / 复核", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
   orders() {
+    const activeOrders = this.data.orders.filter((order) => !order.archived);
     const rows = this.data.orders.filter(
       (o) =>
         !o.archived &&
         this.matches(o) &&
+        (!this.stockFilter || o.stockStatus === this.stockFilter) &&
         (!this.filter || o.status === this.filter) &&
         (!this.storeFilter || o.store === this.storeFilter) &&
         (!this.countryFilter ||
@@ -510,7 +518,10 @@ export class WorkspaceUI {
     this.pageNumber = Math.min(this.pageNumber, count);
     return (
       this.heading("我的订单", btn("导出订单", "export-orders")) +
-      this.panel(
+      `<div class="orders-layout"><aside class="stock-filter-panel" aria-label="库存分类"><h2>库存分类</h2>${[["", "全部"], ...STOCK_STATES.map((state) => [state, state])].map(([value, label]) => {
+        const stockCount = value ? activeOrders.filter((order) => order.stockStatus === value).length : activeOrders.length;
+        return `<button type="button" data-action="stock-filter" data-id="${esc(value)}" class="${this.stockFilter === value ? "active" : ""}" aria-pressed="${this.stockFilter === value}"><span>${esc(label)}</span><b>${stockCount}</b></button>`;
+      }).join("")}</aside>${this.panel(
         "订单列表",
         this.toolbar(
           `<label>订单状态<select id="statusFilter">${options(["", ...ORDER_STATES], this.filter)}</select></label><label>店铺<select id="storeFilter">${options([["", "全部店铺"], ...new Set([...this.data.stores.map((s) => s.name), ...this.data.orders.map((o) => o.store)])], this.storeFilter)}</select></label><label>国家<input id="countryFilter" value="${esc(this.countryFilter)}" placeholder="US / GB" maxlength="2"></label>`,
@@ -520,7 +531,7 @@ export class WorkspaceUI {
             rows.slice((this.pageNumber - 1) * 15, this.pageNumber * 15),
           ) +
           `<div class="pagination">${btn("上一页", "prev-page")}<span>第 ${this.pageNumber} / ${count} 页</span>${btn("下一页", "next-page", String(count))}</div>`,
-      )
+      )}</div>`
     );
   }
   orderFields() {
@@ -529,6 +540,10 @@ export class WorkspaceUI {
       field("store", "店铺", "select", {
         required: true,
         options: this.data.stores.filter((s) => s.enabled).map((s) => s.name),
+      }),
+      field("stockStatus", "库存状态", "select", {
+        required: true,
+        options: [["", "请选择有货或缺货"], ...STOCK_STATES],
       }),
       field("recipient", "收件人", "text", { required: true }),
       field("country", "国家代码", "text", { required: true }),
@@ -712,7 +727,7 @@ export class WorkspaceUI {
     });
     this.dialogForm("订单详情 · " + (o.externalId || o.number),
       `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}${deleteOrderButton(o)}</div>
-      <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单总额</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
+      <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>库存状态</small><strong>${stockTag(o.stockStatus)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单总额</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
       <ol class="order-progress">${steps.map((name, i) => `<li class="${i <= step ? "done" : ""}" ${i === step ? 'aria-current="step"' : ""}>${name}</li>`).join("")}</ol>
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
@@ -1283,6 +1298,12 @@ export class WorkspaceUI {
         break;
       case "filter":
         this.filter = id;
+        this.render();
+        break;
+      case "stock-filter":
+        this.stockFilter = id;
+        this.pageNumber = 1;
+        this.selected.clear();
         this.render();
         break;
       case "prev-page":

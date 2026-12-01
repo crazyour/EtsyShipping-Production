@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   WorkspaceStore,
   STORAGE_KEY,
+  seedWorkspace,
   csvEncode,
   csvParse,
 } from "../dist/workspace-store.js";
@@ -29,6 +30,7 @@ const order = {
   amount: 24,
   currency: "USD",
   weight: 180,
+  stockStatus: "有货",
 };
 
 test("order → review → shipment → warehouse → Etsy return persists across reloads", () => {
@@ -120,6 +122,8 @@ test("invalid state transitions do not write or partially mutate records", () =>
 test("duplicate orders, negative values and invalid countries are rejected", () => {
   const s = new WorkspaceStore(memory());
   s.saveOrder(order);
+  assert.throws(() => s.saveOrder({ ...order, externalId: "NO-STOCK", stockStatus: "" }), /库存状态/);
+  assert.throws(() => s.saveOrder({ ...order, externalId: "BAD-STOCK", stockStatus: "未知" }), /库存状态/);
   assert.throws(() => s.saveOrder(order), /已存在/);
   for (const change of [
     { quantity: 1.5 },
@@ -132,6 +136,15 @@ test("duplicate orders, negative values and invalid countries are rejected", () 
     assert.throws(() =>
       s.saveOrder({ ...order, externalId: "OTHER", ...change }),
     );
+});
+test("historical orders without inventory status default to in stock", () => {
+  const storage = memory(), legacy = seedWorkspace();
+  for (const row of legacy.orders) delete row.stockStatus;
+  storage.value = JSON.stringify(legacy);
+  const store = new WorkspaceStore(storage);
+  assert.equal(store.data.orders.every((row) => row.stockStatus === "有货"), true);
+  store.saveSettings(store.data.settings);
+  assert.equal(JSON.parse(storage.value).orders.every((row) => row.stockStatus === "有货"), true);
 });
 test("storage quota failure rolls back in-memory data and cross-tab conflicts are detected", () => {
   const storage = memory();

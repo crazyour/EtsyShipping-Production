@@ -6,7 +6,7 @@ import { PdfImportUI } from "../dist/pdf-import.js";
 const memory = () => ({ value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } });
 const draft = (externalId) => ({ externalId, store: "Test Shop", recipient: "Example Buyer", country: "US",
   city: "Seattle", postal: "98101", address: "100 Example Street", product: "Bookmark", quantity: 1,
-  amount: 12, currency: "USD", weight: 180 });
+  amount: 12, currency: "USD", weight: 180, stockStatus: "有货" });
 
 test("deleting a shipped order removes its related records, preserves other data and survives reload", () => {
   const storage = memory(), store = new WorkspaceStore(storage);

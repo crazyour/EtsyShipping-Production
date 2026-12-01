@@ -4,7 +4,7 @@ import { WorkspaceStore, csvEncode, csvParse } from "../dist/workspace-store.js"
 import { draftFromExtraction, orderItems } from "../dist/pdf-import.js";
 const memory = () => ({ value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } });
 const extracted = () => ({ externalId: "PDF-TEST", store: "Test Shop", recipient: "Example Buyer", country: "US", city: "Denver",
-  postal: "80237-1132", state: "Colorado", address: "100 Example Street", amount: 91.93, currency: "USD", isGift: true,
+  postal: "80237-1132", state: "Colorado", address: "100 Example Street", amount: 91.93, currency: "USD", stockStatus: "有货", isGift: true,
   items: [{ title: "Door bells", sku: "LD-443-6-bells", variation: "Gold", quantity: 4, unitPrice: 14.99, sourcePage: 1, imageId: "pic1" },
           { title: "Temple bells", sku: "LD-389- ring bells", variation: null, quantity: 3, unitPrice: 14.99, sourcePage: 1, imageId: "pic2" }] });
 const source = { fileId: "PDF-001", name: "example.pdf", sha256: "sample-hash", text: "original text", orderCount: 1 };

@@ -77,6 +77,7 @@ try {
     amount: 24,
     weight: 180,
   });
+  await page.locator("#field-stockStatus").selectOption("有货");
   const firstItem = page.locator(".order-item-editor").first();
   await firstItem.locator('[data-item-field="title"]').fill("Browser test bookmark");
   await firstItem.locator('[data-item-field="quantity"]').fill("2");
@@ -101,6 +102,7 @@ try {
   );
   const orderId = savedManualOrder.id;
   assert.equal(savedManualOrder.items.length, 2);
+  assert.equal(savedManualOrder.stockStatus, "有货");
   assert.match(savedManualOrder.items[0].imageFileId, /^IMG-/);
   await navigate("orders");
   await action("order", orderId);

@@ -52,4 +52,4 @@ export async function routeWorkspace(context, fixture = sharedFixture()) {
   return fixture;
 }
 export const exampleOrder = { store: "Test Shop", recipient: "Example Buyer", country: "US", city: "Seattle", postal: "98101",
-  address: "100 Example Street", product: "Bookmark", quantity: 1, amount: 12, currency: "USD", sourceType: "pdf" };
+  address: "100 Example Street", product: "Bookmark", quantity: 1, amount: 12, currency: "USD", stockStatus: "有货", sourceType: "pdf" };
