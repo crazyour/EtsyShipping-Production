@@ -4,7 +4,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import bridge from "./api/bridge.js";
 import workspace from "./api/workspace.js";
-import { extractLocally, enhanceLocally } from "./lib/pdf-dev.mjs";
+import { extractLocally } from "./lib/pdf-dev.mjs";
 
 // Local secrets stay outside static files and are never sent to the browser.
 try { process.loadEnvFile?.(".env.local"); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -47,7 +47,6 @@ http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://${HOST}:${PORT}`);
     if (url.pathname === "/api/pdf_extract") return await extractLocally(request, response);
-    if (url.pathname === "/api/image_enhance") return await enhanceLocally(request, response);
     if (url.pathname === "/api/bridge") return await bridge(request, response);
     if (url.pathname === "/api/workspace") return await workspace(request, response);
     if (request.method !== "GET" && request.method !== "HEAD") return sendNotFound(response);

@@ -726,41 +726,6 @@ export class WorkspaceStore {
       }
     });
   }
-  enhanceImages(updates) {
-    if (!Array.isArray(updates) || updates.length > 100 || updates.some((update) =>
-      !update || !/^[\w-]+$/.test(update.originalId || "") || !/^[\w-]+$/.test(update.enhancedId || "") ||
-      !/^[\w.-]{1,120}$/.test(update.method || "")))
-      throw new Error("图片增强记录无效。");
-    const replacements = new Map(updates.map((update) => [update.originalId, update]));
-    return this.commit("增强商品图片", `${replacements.size} 张`, (data) => {
-      let changed = 0;
-      for (const order of data.orders) {
-        for (const item of order.items || []) {
-          const originalId = item.originalImageFileId || item.imageFileId;
-          const replacement = replacements.get(originalId);
-          if (!replacement) continue;
-          if (replacement.enhancedId !== originalId) item.originalImageFileId ||= originalId;
-          item.imageFileId = replacement.enhancedId;
-          item.imageEnhancement = replacement.method;
-          changed++;
-        }
-        for (const image of order.source?.imageChoices || []) {
-          const originalId = image.originalFileId || image.fileId;
-          const replacement = replacements.get(originalId);
-          if (!replacement) continue;
-          if (replacement.enhancedId !== originalId) image.originalFileId ||= originalId;
-          image.fileId = replacement.enhancedId;
-          image.imageEnhancement = replacement.method;
-        }
-        for (const attachment of order.attachments || []) {
-          if (attachment.kind !== "商品图片") continue;
-          const replacement = updates.find((update) => attachment.id === update.originalId || attachment.id === update.currentId);
-          if (replacement) attachment.id = replacement.enhancedId;
-        }
-      }
-      return changed;
-    });
-  }
   createShipment(orderId, values) {
     this.commit("创建演练物流单", orderId, (d) => {
       const o = d.orders.find((o) => o.id === orderId);

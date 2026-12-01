@@ -14,7 +14,6 @@ import {
 } from "./workspace-store.js";
 import { CloudWorkspaceStore } from "./cloud-workspace.js";
 import { PdfImportUI, orderItems } from "./pdf-import.js";
-import { ImageEnhancer } from "./image-enhance.js";
 import { matchesWorkspaceSearch } from "./workspace-search.js";
 import { validateOrderImage } from "./order-images.js";
 
@@ -94,7 +93,6 @@ export class WorkspaceUI {
     this.apiAdminNotice = apiAdminNotice;
     this.pdf = new PdfImportUI(this);
     this.imageUrls = [];
-    this.imageEnhancer = new ImageEnhancer(request);
     this.root = root;
     this.actor = actor;
     this.toast = toast;
@@ -183,11 +181,8 @@ export class WorkspaceUI {
       if (generation !== this.generation) return;
       this.ready = true;
       this.render();
-      this.enhanceExistingImages().catch((error) => {
-        if (generation === this.generation) this.toast(`历史图片增强暂未完成：${error.message}`);
-      });
       if (this.store.cloud) this.syncTimer = setInterval(() => {
-        if (!document.hidden && !this.dialog.open && !this.store.busy && !this.enhancingImages) this.refreshShared().catch(() => {});
+        if (!document.hidden && !this.dialog.open && !this.store.busy) this.refreshShared().catch(() => {});
       }, 30000);
     } catch (e) {
       if (generation !== this.generation) return;
@@ -234,59 +229,10 @@ export class WorkspaceUI {
       throw e;
     }
   }
-  async enhanceExistingImages() {
-    if (!this.apiAdmin || this.enhancingImages) return;
-    const generation = this.generation;
-    const candidates = new Map();
-    for (const order of this.data.orders) {
-      if (order.sourceType !== "pdf") continue;
-      const usedImageFiles = new Set((order.items || []).flatMap((item) =>
-        [item.imageFileId, item.originalImageFileId].filter(Boolean)));
-      for (const image of order.source?.imageChoices || []) {
-        if (!image.fileId || /^gpt-image-/.test(image.imageEnhancement || "")) continue;
-        if (!usedImageFiles.has(image.fileId) && !usedImageFiles.has(image.originalFileId)) continue;
-        const originalId = image.originalFileId || image.fileId;
-        candidates.set(originalId, { name: image.id || "PDF 图片", currentId: image.fileId });
-      }
-    }
-    if (!candidates.size) return;
-    this.enhancingImages = true;
-    const updates = [];
-    let failed = false;
-    try {
-      for (const [originalId, candidate] of candidates) {
-        if (generation !== this.generation) return;
-        try {
-          const file = await this.fileDb("get", originalId);
-          if (!file?.blob?.type?.startsWith("image/")) continue;
-          const result = await this.imageEnhancer.get(originalId, file.blob);
-          if (result.failed) {
-            failed = true;
-            updates.push({ originalId, currentId: candidate.currentId, enhancedId: originalId, method: "gpt-image-failed" });
-            continue;
-          }
-          if (!result.enhanced) continue;
-          const enhancedId = "IMG-" + crypto.randomUUID();
-          await this.fileDb("put", { id: enhancedId, blob: result.blob, name: `${candidate.name}-enhanced.png` });
-          updates.push({ originalId, currentId: candidate.currentId, enhancedId, method: result.method || "unknown" });
-        } catch { failed = true; }
-      }
-      if (generation !== this.generation) return;
-      if (updates.length) {
-        await this.store.enhanceImages(updates);
-        if (generation !== this.generation) return;
-        this.render();
-        const repaired = updates.filter((update) => update.method !== "gpt-image-failed").length;
-        const keptOriginal = updates.length - repaired;
-        this.toast(`历史 PDF 商品图已一次性处理：${repaired} 张修复成功${keptOriginal ? `，${keptOriginal} 张保留原图` : ""}。`);
-      } else if (failed) this.toast("部分历史图片暂时无法增强，已继续使用原图。");
-    } finally { this.enhancingImages = false; }
-  }
   destroy() {
     this.stopSync();
     this.root.removeEventListener("click", this.clickHandler);
     this.imageUrls.forEach(URL.revokeObjectURL);
-    this.imageEnhancer.clear();
     this.pdf.reset();
   }
   get data() {
@@ -631,7 +577,7 @@ export class WorkspaceUI {
     const sourcePicker = imageChoices.length ? `<label class="item-image-choice" for="item-image-choice-${index}"><span>PDF 提取图片</span><select id="item-image-choice-${index}" data-item-image-choice>${options([["", "不使用 PDF 图片"], ...imageChoices.map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></label>` : "";
     return `<fieldset class="order-item-editor"><legend>商品 ${index + 1}</legend>
       <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（原文，可选）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${textarea("variation", "规格（尺寸、颜色等）")}${textarea("customization", "定制内容（刻字、姓名等，可选）")}${input("sku", "SKU（可选）")}
-      <div class="form-field span-2 item-image-field"><span class="item-image-label">商品图片（可选）</span><div class="item-image-controls">${sourcePicker}<label class="file-button">上传图片<input type="file" data-item-image-upload accept="image/png,image/jpeg,.png,.jpg,.jpeg"></label><button type="button" class="action-button" data-remove-item-image ${item.imageFileId ? "" : "hidden"}>移除图片</button></div><input type="hidden" data-item-field="imageFileId" value="${esc(item.imageFileId || "")}"><input type="hidden" data-item-field="originalImageFileId" value="${esc(item.originalImageFileId || "")}"><input type="hidden" data-item-field="imageEnhancement" value="${esc(item.imageEnhancement || "")}"><small class="item-image-help">PDF 提取图只在上传时 AI 修复一次；手动上传的 PNG、JPG 始终使用原图，单张不超过 3 MB。</small></div>
+      <div class="form-field span-2 item-image-field"><span class="item-image-label">商品图片（可选）</span><div class="item-image-controls">${sourcePicker}<label class="file-button">上传图片<input type="file" data-item-image-upload accept="image/png,image/jpeg,.png,.jpg,.jpeg"></label><button type="button" class="action-button" data-remove-item-image ${item.imageFileId ? "" : "hidden"}>移除图片</button></div><input type="hidden" data-item-field="imageFileId" value="${esc(item.imageFileId || "")}"><small class="item-image-help">PDF 提取图和手动上传的 PNG、JPG 均使用原图，单张不超过 3 MB。</small></div>
       <div class="item-editor-preview"><div class="item-image-preview" aria-live="polite">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : '<span class="product-placeholder">暂无图片</span>'}</div><span class="item-image-name">${item.imageFileId ? "已选择商品图片" : "尚未上传"}</span><button type="button" class="action-button danger" data-remove-item>移除此商品</button></div></div>
       <input type="hidden" data-item-field="sourcePage" value="${esc(item.sourcePage || "")}"></fieldset>`;
   }
@@ -707,17 +653,11 @@ export class WorkspaceUI {
         if (previewUrls.has(fileId)) URL.revokeObjectURL(previewUrls.get(fileId));
         previewUrls.delete(fileId);
       };
-      const setItemImage = (editor, fileId = "", file = null, originalFileId = "") => {
+      const setItemImage = (editor, fileId = "", file = null) => {
         const value = editor.querySelector('[data-item-field="imageFileId"]');
-        const original = editor.querySelector('[data-item-field="originalImageFileId"]');
-        const method = editor.querySelector('[data-item-field="imageEnhancement"]');
         const previous = value.value;
         if (previous !== fileId) clearPendingImage(previous);
         value.value = fileId;
-        original.value = originalFileId;
-        method.value = file ? "manual-original" : originalFileId
-          ? (source.imageChoices || []).find((image) => image.fileId === fileId)?.imageEnhancement || ""
-          : "";
         const preview = editor.querySelector(".item-image-preview");
         this.releaseImages(preview);
         preview.replaceChildren();
@@ -750,8 +690,7 @@ export class WorkspaceUI {
       form.querySelector("#itemEditors")?.addEventListener("change", (event) => {
         const editor = event.target.closest(".order-item-editor");
         if (event.target.matches("[data-item-image-choice]")) {
-          const selected = (source.imageChoices || []).find((image) => image.fileId === event.target.value);
-          setItemImage(editor, event.target.value, null, selected?.originalFileId || "");
+          setItemImage(editor, event.target.value);
           return;
         }
         if (!event.target.matches("[data-item-image-upload]")) return;
@@ -1064,7 +1003,7 @@ export class WorkspaceUI {
     const items = orderItems(o);
     const picking = kind === "仓库拣货单";
     const products = picking
-      ? `<section class="picking-products" aria-label="拣货商品与信息">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<article class="picking-product"><img class="picking-image" data-enhance data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图"><div class="picking-details"><h3>${esc(item.title || "未命名商品")}</h3><dl><div><dt>数量</dt><dd>${esc(item.quantity || 0)}</dd></div><div><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd></div><div><dt>规格 / 尺寸</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></div><div><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl></div></article>`).join("")}</section>`
+      ? `<section class="picking-products" aria-label="拣货商品与信息">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<article class="picking-product"><img class="picking-image" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图"><div class="picking-details"><h3>${esc(item.title || "未命名商品")}</h3><dl><div><dt>数量</dt><dd>${esc(item.quantity || 0)}</dd></div><div><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd></div><div><dt>规格 / 尺寸</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></div><div><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl></div></article>`).join("")}</section>`
       : table(["SKU", "商品名称", "规格", "定制内容", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td class="item-specification">${esc(i.variation?.trim() ? i.variation : "—")}</td><td class="item-customization">${esc(i.customization?.trim() ? i.customization : "—")}</td><td>${i.quantity}</td></tr>`));
     const content = picking ? products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
     const html = `<div id="printSheet" class="print-sheet${picking ? " picking-sheet" : ""}">${content}</div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}${picking ? "" : '<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p>'}</div>`;
