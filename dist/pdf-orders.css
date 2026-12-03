@@ -25,21 +25,17 @@
 .order-card-body { display: flex; align-items: center; gap: .8rem; padding: 1rem; }
 .order-card-body > div:not(.product-placeholder) { display: grid; gap: .35rem; min-width: 0; overflow-wrap: anywhere; }
 .order-card-amount { margin-left: auto; white-space: nowrap; }
-.order-card-items { padding: 0 1rem .8rem; }
-.order-card-items p { display: flex; justify-content: space-between; gap: 1rem; margin: .35rem 0; }
-.order-card-items span { overflow-wrap: anywhere; }
-.order-card-items strong { white-space: nowrap; }
+.order-card-details { display: grid; gap: .65rem; padding: 0 1rem 1rem; }
+.order-card-details dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem .8rem; margin: 0; padding: .8rem; background: #f8fafc; border: 1px solid #e7edf4; border-radius: 5px; }
+.order-card-details dl > div { min-width: 0; }
+.order-card-details dt { color: #64748b; font-size: .72rem; }
+.order-card-details dd { margin: .15rem 0 0; color: #1e293b; font-size: .84rem; overflow-wrap: anywhere; }
+.order-card-details .order-card-customization { grid-column: 1/-1; }
+.order-card-details .order-card-customization dd { white-space: pre-wrap; }
+.processing-toggle { border-color: #d97706; color: #92400e; background: #fffbeb; }
+.processing-toggle.is-processed { border-color: #059669; color: #047857; background: #ecfdf5; }
 .order-card small { color: #526176; font-size: .8rem; }
 .product-thumb { width: 72px; height: 72px; min-width: 72px; object-fit: contain; border: 1px solid #e0e5eb; border-radius: 3px; background: #fafbfd; }
-@media (hover: hover) and (pointer: fine) {
-  .product-thumb, .pdf-order-card > img { cursor: zoom-in; transition: transform 160ms ease, box-shadow 160ms ease; transform-origin: center; }
-  .product-thumb:hover, .pdf-order-card > img:hover { position: relative; z-index: 20; transform: scale(2.35); background: #fff; box-shadow: 0 10px 28px #0f172a33; }
-  .order-card:has(.product-thumb:hover) { position: relative; z-index: 10; overflow: visible; }
-  .table-scroll:has(.product-thumb:hover) { overflow: visible; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .product-thumb, .pdf-order-card > img { transition: none; }
-}
 .product-placeholder { width: 72px; height: 72px; min-width: 72px; display: inline-flex; align-items: center; justify-content: center; background: #f1f5f9; color: #65738a; font-size: .75rem; border-radius: 3px; }
 .order-detail-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border: 1px solid #dce4ef; margin: .75rem 0; }
 .order-detail-summary > div { display: grid; gap: .4rem; padding: 1rem; min-width: 0; overflow-wrap: anywhere; border-right: 1px solid #dce4ef; }
@@ -87,6 +83,22 @@ dialog.wide { width: min(1100px, calc(100vw - 32px)); }
 .stock-filter-panel button.active { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; font-weight: 650; }
 .stock-filter-panel b { min-width: 28px; padding: 2px 7px; border-radius: 999px; background: #e2e8f0; text-align: center; font-size: .75rem; }
 .stock-filter-panel button.active b { background: #bfdbfe; }
+.craft-filter-group { display: grid; gap: 4px; }
+.proxy-stock-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.proxy-stock-column { min-width: 0; overflow: hidden; border: 1px solid #dce4ef; border-radius: 6px; background: #fff; }
+.proxy-stock-column > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; background: #f8fafc; border-bottom: 1px solid #dce4ef; }
+.proxy-stock-column > header h2 { margin: 0; font-size: 1.05rem; }
+.proxy-stock-column > header p { margin: 2px 0 0; color: #64748b; font-size: .78rem; }
+.proxy-stock-column > header > b { min-width: 32px; padding: 3px 8px; border-radius: 999px; background: #e2e8f0; text-align: center; }
+.proxy-stock-column[data-stock="有货"] > header { box-shadow: inset 4px 0 #059669; }
+.proxy-stock-column[data-stock="缺货"] > header { box-shadow: inset 4px 0 #dc2626; }
+.proxy-print-orders { display: grid; }
+.proxy-print-order { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 14px 16px; border-bottom: 1px solid #eef2f7; }
+.proxy-print-order:last-child { border-bottom: 0; }
+.proxy-print-order > div:first-child { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.proxy-print-order span, .proxy-print-order small { color: #526176; }
+.proxy-print-order-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.proxy-print-empty { padding: 34px 16px; color: #64748b; text-align: center; }
 @media (max-width: 650px) {
   .pdf-upload-section { padding: 12px; }
   .pdf-dropzone { min-height: 148px; gap: 14px; padding: 20px 12px; }
@@ -99,11 +111,16 @@ dialog.wide { width: min(1100px, calc(100vw - 32px)); }
   .order-card > footer { flex-wrap: wrap; }
   .order-card-body { flex-wrap: wrap; }
   .order-card-amount { margin-left: 0; }
+  .order-card-details dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .order-progress li { font-size: .8rem; }
   .orders-layout { grid-template-columns: 1fr; }
-  .stock-filter-panel { display: flex; align-items: center; overflow-x: auto; }
-  .stock-filter-panel h2 { flex: 0 0 auto; margin: 0 6px 0 0; }
-  .stock-filter-panel button { flex: 0 0 auto; min-width: 88px; }
+  .stock-filter-panel { display: flex; align-items: stretch; overflow-x: auto; }
+  .stock-filter-panel h2 { flex: 0 0 auto; align-self: center; margin: 0 6px 0 0; }
+  .stock-filter-panel > button, .craft-filter-group { flex: 0 0 auto; min-width: 96px; }
+  .craft-filter-panel .craft-filter-group { display: flex; align-items: stretch; gap: 4px; }
+  .proxy-stock-grid { grid-template-columns: 1fr; gap: 12px; }
+  .proxy-print-order { grid-template-columns: 1fr; }
+  .proxy-print-order-actions { justify-content: space-between; }
   .item-image-controls { align-items: stretch; }
   .item-image-choice, .item-image-controls .file-button, .item-image-controls > .action-button { width: 100%; }
   .item-editor-preview { grid-template-columns: 72px minmax(0, 1fr); gap: .75rem; }

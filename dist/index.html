@@ -10,8 +10,8 @@
     />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css?v=4" />
-    <link rel="stylesheet" href="/pdf-orders.css" />
+    <link rel="stylesheet" href="/styles.css?v=5" />
+    <link rel="stylesheet" href="/pdf-orders.css?v=5" />
     <title>上海哲誉实业有限公司 · EtsyShipping 网页工作台</title>
   </head>
   <body>
@@ -105,9 +105,11 @@
             <button data-page="upload">
               <span aria-hidden="true">▧</span>上传 PDF</button
             ><button data-page="orders">
-              <span aria-hidden="true">≡</span>我的订单</button
+              <span aria-hidden="true">≡</span>全部订单</button
             ><button data-page="shipping">
               <span aria-hidden="true">▱</span>待选择物流</button
+            ><button data-page="proxyPrint">
+              <span aria-hidden="true">▣</span>代打单</button
             ><button data-page="warehouse">
               <span aria-hidden="true">▤</span>仓库与打印</button
             ><button data-page="returns">
@@ -180,8 +182,9 @@
       </form>
     </dialog>
     <dialog id="workDialog" aria-label="业务操作"></dialog>
+    <dialog id="imageViewerDialog" class="image-viewer-dialog" aria-label="查看原图"></dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <div id="printArea" aria-hidden="true"></div>
-    <script src="/app.js?v=4" type="module"></script>
+    <script src="/app.js?v=5" type="module"></script>
   </body>
 </html>

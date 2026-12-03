@@ -54,6 +54,7 @@ try {
     "upload",
     "orders",
     "shipping",
+    "proxyPrint",
     "warehouse",
     "returns",
     "tracking",
@@ -65,6 +66,12 @@ try {
     assert.ok(await page.locator("#pageContent h1").textContent());
   }
   assert.equal(await page.locator('[data-page="admin"]').count(), 0);
+  await navigate("master");
+  await action("catalog", "craftCategories");
+  await action("new-catalog", "craftCategories");
+  await fill({ name: "浏览器雕刻工艺", notes: "浏览器回归测试分类" });
+  await submit();
+  assert.match(await page.locator("#pageContent").innerText(), /浏览器雕刻工艺/);
   await navigate("upload");
   await action("pdf-manual");
   await fill({
@@ -77,6 +84,7 @@ try {
     amount: 24,
     weight: 180,
   });
+  await page.locator("#field-craftCategory").selectOption("浏览器雕刻工艺");
   await page.locator("#field-stockStatus").selectOption("有货");
   const firstItem = page.locator(".order-item-editor").first();
   await firstItem.locator('[data-item-field="title"]').fill("Browser test bookmark");
@@ -102,8 +110,13 @@ try {
   );
   const orderId = savedManualOrder.id;
   assert.equal(savedManualOrder.items.length, 2);
+  assert.equal(savedManualOrder.craftCategory, "浏览器雕刻工艺");
   assert.equal(savedManualOrder.stockStatus, "有货");
   assert.match(savedManualOrder.items[0].imageFileId, /^IMG-/);
+  await navigate("proxyPrint");
+  assert.match(await page.locator('.proxy-stock-column[data-stock="有货"]').innerText(), /BROWSER-TEST/);
+  assert.doesNotMatch(await page.locator('.proxy-stock-column[data-stock="缺货"]').innerText(), /BROWSER-TEST/);
+  await page.screenshot({ path: "test-output/proxy-print-desktop.png", fullPage: true });
   await navigate("orders");
   await action("order", orderId);
   await page.locator("#review-sku-0").fill("BM-01");
@@ -161,6 +174,7 @@ try {
   await submit();
   await navigate("master");
   for (const key of [
+    "craftCategories",
     "stores",
     "warehouses",
     "presets",
@@ -231,6 +245,16 @@ try {
     ),
     true,
     "mobile orders overflow",
+  );
+  await page.locator("#menuButton").click();
+  await navigate("proxyPrint");
+  await page.screenshot({ path: "test-output/proxy-print-mobile.png", fullPage: true });
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+    "mobile proxy print overflow",
   );
   await page.locator("#menuButton").click();
   await navigate("upload");

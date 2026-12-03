@@ -139,12 +139,37 @@ test("duplicate orders, negative values and invalid countries are rejected", () 
 });
 test("historical orders without inventory status default to in stock", () => {
   const storage = memory(), legacy = seedWorkspace();
-  for (const row of legacy.orders) delete row.stockStatus;
+  delete legacy.craftCategories;
+  for (const row of legacy.orders) { delete row.stockStatus; delete row.craftCategory; }
   storage.value = JSON.stringify(legacy);
   const store = new WorkspaceStore(storage);
   assert.equal(store.data.orders.every((row) => row.stockStatus === "有货"), true);
+  assert.equal(store.data.orders.every((row) => row.craftCategory === "未分类"), true);
+  assert.deepEqual(store.data.craftCategories.map((category) => category.name), ["未分类"]);
   store.saveSettings(store.data.settings);
   assert.equal(JSON.parse(storage.value).orders.every((row) => row.stockStatus === "有货"), true);
+});
+test("admins create craft categories and orders keep a valid category", () => {
+  const store = new WorkspaceStore(memory());
+  store.saveCatalog("craftCategories", { name: "激光雕刻", notes: "木材与金属激光加工" });
+  const category = store.data.craftCategories.find((row) => row.name === "激光雕刻");
+  assert.equal(category.enabled, true);
+  const id = store.saveOrder({ ...order, externalId: "CRAFT-001", craftCategory: "激光雕刻", stockStatus: "缺货" });
+  assert.equal(store.data.orders.find((row) => row.id === id).craftCategory, "激光雕刻");
+  assert.throws(() => store.saveCatalog("craftCategories", { name: "改名" }, category.id), /已被业务引用/);
+  store.toggleCatalog("craftCategories", category.id);
+  assert.equal(store.data.craftCategories.find((row) => row.id === category.id).enabled, false);
+  assert.throws(() => store.saveOrder({ ...order, externalId: "BAD-CRAFT", craftCategory: "不存在" }), /工艺项目分类/);
+});
+test("manual processed marker toggles independently and persists after reload", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  const id = store.saveOrder(order);
+  assert.equal(store.data.orders.find((row) => row.id === id).processed, undefined);
+  assert.equal(store.toggleOrderProcessed(id), true);
+  assert.equal(new WorkspaceStore(storage).data.orders.find((row) => row.id === id).processed, true);
+  assert.equal(store.toggleOrderProcessed(id), false);
+  assert.equal(new WorkspaceStore(storage).data.orders.find((row) => row.id === id).processed, false);
+  assert.equal(store.data.audit[0].action, "切换订单处理标记");
 });
 test("storage quota failure rolls back in-memory data and cross-tab conflicts are detected", () => {
   const storage = memory();

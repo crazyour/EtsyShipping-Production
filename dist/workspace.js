@@ -20,8 +20,9 @@ import { validateOrderImage } from "./order-images.js";
 export const pages = {
   dashboard: "经营看板",
   upload: "上传 PDF",
-  orders: "我的订单",
+  orders: "全部订单",
   shipping: "待选择物流",
+  proxyPrint: "代打单",
   warehouse: "仓库与打印",
   returns: "Etsy 人工回填",
   tracking: "物流状态",
@@ -50,6 +51,16 @@ const tag = (v) =>
   `<span class="tag ${/异常|取消|失败|停用/.test(v) ? "bad" : /完成|签收|发货|启用|回填$/.test(v) && !v.startsWith("待") ? "good" : "warn"}">${esc(v || "未设置")}</span>`;
 const stockTag = (value) =>
   `<span class="tag ${value === "有货" ? "good" : "bad"}">${esc(value || "有货")}</span>`;
+const itemVariationValue = (variation, labels) => {
+  const entries = String(variation || "").split(/\r?\n|[;,，；|]/);
+  const names = labels.map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const pattern = new RegExp(`^(?:${names})\\s*[:：]\\s*(.+)$`, "i");
+  for (const entry of entries) {
+    const match = entry.trim().match(pattern);
+    if (match?.[1]?.trim()) return match[1].trim();
+  }
+  return "未提供";
+};
 const btn = (label, action, id = "", primary = false) =>
   `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
@@ -109,10 +120,15 @@ export class WorkspaceUI {
     this.filter = "";
     this.storeFilter = "";
     this.countryFilter = "";
-    this.stockFilter = "";
+    this.craftFilter = "";
     this.pageNumber = 1;
     this.selected = new Set();
     this.clickHandler = (e) => {
+      const image = this.viewableImage(e.target);
+      if (image) {
+        this.openImageViewer(image).catch((err) => this.toast(err.message));
+        return;
+      }
       const control = e.target.closest("[data-action]");
       if (control)
         this.action(control.dataset.action, control.dataset.id, control).catch(
@@ -139,8 +155,19 @@ export class WorkspaceUI {
     });
     this.dialog = document.querySelector("#workDialog");
     this.dialog.addEventListener("click", (e) => {
-      if (e.target.closest("[data-close]")) this.dialog.close();
+      const image = this.viewableImage(e.target);
+      if (image) this.openImageViewer(image).catch((err) => this.toast(err.message));
+      else if (e.target.closest("[data-close]")) this.dialog.close();
     });
+    this.imageKeyHandler = (e) => {
+      if (!["Enter", " "].includes(e.key)) return;
+      const image = this.viewableImage(e.target);
+      if (!image) return;
+      e.preventDefault();
+      this.openImageViewer(image).catch((err) => this.toast(err.message));
+    };
+    this.root.addEventListener("keydown", this.imageKeyHandler);
+    this.dialog.addEventListener("keydown", this.imageKeyHandler);
     this.dialog.addEventListener("close", () => {
       if (this.dialog.open) return;
       this.releaseImages(this.dialog);
@@ -148,6 +175,18 @@ export class WorkspaceUI {
       this.modalCleanup?.();
       this.modalCleanup = null;
       this.lastFocus?.focus?.();
+    });
+    this.imageDialog = document.querySelector("#imageViewerDialog");
+    this.imageDialog.addEventListener("click", (e) => {
+      if (e.target === this.imageDialog || e.target.closest("[data-image-close]"))
+        this.imageDialog.close();
+    });
+    this.imageDialog.addEventListener("close", () => {
+      this.imageViewerCleanup?.();
+      this.imageViewerCleanup = null;
+      this.imageDialog.replaceChildren();
+      this.imageViewerReturnFocus?.focus?.();
+      this.imageViewerReturnFocus = null;
     });
     this.dropHandler = (e) => {
       if (this.page !== "upload" || !e.dataTransfer?.files.length) return;
@@ -232,6 +271,9 @@ export class WorkspaceUI {
   destroy() {
     this.stopSync();
     this.root.removeEventListener("click", this.clickHandler);
+    this.root.removeEventListener("keydown", this.imageKeyHandler);
+    this.dialog.removeEventListener("keydown", this.imageKeyHandler);
+    if (this.imageDialog.open) this.imageDialog.close();
     this.imageUrls.forEach(URL.revokeObjectURL);
     this.pdf.reset();
   }
@@ -256,7 +298,7 @@ export class WorkspaceUI {
     this.filter = "";
     this.storeFilter = "";
     this.countryFilter = "";
-    this.stockFilter = "";
+    this.craftFilter = "";
     this.selection = "";
     this.pageNumber = 1;
     this.selected.clear();
@@ -274,6 +316,7 @@ export class WorkspaceUI {
       upload: () => this.upload(),
       orders: () => this.orders(),
       shipping: () => this.shipping(),
+      proxyPrint: () => this.proxyPrint(),
       warehouse: () => this.warehouse(),
       returns: () => this.returns(),
       tracking: () => this.tracking(),
@@ -306,6 +349,7 @@ export class WorkspaceUI {
     queueMicrotask(() => {
       this.dialog.classList.toggle("wide", wide);
       this.dialog.innerHTML = `<form id="workForm"><div class="dialog-heading"><h2>${esc(title)}</h2><button type="button" data-close aria-label="关闭对话框">关闭</button></div><div class="dialog-body">${body}<p class="form-error" id="workError" role="alert" tabindex="-1" hidden></p></div><footer class="dialog-footer"><button type="button" class="action-button" data-close>关闭</button>${onSubmit ? `<button class="action-button primary" type="submit">${esc(submit)}</button>` : ""}</footer></form>`;
+      this.enhanceImages(this.dialog);
       this.dialog.showModal();
       const form = this.dialog.querySelector("form");
       form.addEventListener("submit", async (e) => {
@@ -493,10 +537,10 @@ export class WorkspaceUI {
     if (!rows.length) return empty("暂无符合条件的订单", "上传 PDF 并核对保存后，订单会显示在这里。");
     return `<div class="order-cards">${rows.map((o) => {
       const items = orderItems(o), first = items[0];
-      return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags">${stockTag(o.stockStatus)}${tag(o.status)}</div></header>
+      return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span></div></header>
         <div class="order-card-body">${first.imageFileId ? `<img class="product-thumb" data-image-file="${esc(first.imageFileId)}" alt="${esc(first.title)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
-        <div class="order-card-items">${items.map((item) => `<p><span>${esc(item.platformSku || item.sku || item.title)}</span><strong>× ${item.quantity}</strong></p>`).join("")}</div>
-        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions">${btn("查看 / 复核", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
+        <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Color", "Colour", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "尺寸", "大小"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
+        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${btn("查看 / 复核", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
   orders() {
@@ -505,7 +549,7 @@ export class WorkspaceUI {
       (o) =>
         !o.archived &&
         this.matches(o) &&
-        (!this.stockFilter || o.stockStatus === this.stockFilter) &&
+        (!this.craftFilter || o.craftCategory === this.craftFilter) &&
         (!this.filter || o.status === this.filter) &&
         (!this.storeFilter || o.store === this.storeFilter) &&
         (!this.countryFilter ||
@@ -514,10 +558,11 @@ export class WorkspaceUI {
     const count = Math.max(1, Math.ceil(rows.length / 15));
     this.pageNumber = Math.min(this.pageNumber, count);
     return (
-      this.heading("我的订单", btn("导出订单", "export-orders")) +
-      `<div class="orders-layout"><aside class="stock-filter-panel" aria-label="库存分类"><h2>库存分类</h2>${[["", "全部"], ...STOCK_STATES.map((state) => [state, state])].map(([value, label]) => {
-        const stockCount = value ? activeOrders.filter((order) => order.stockStatus === value).length : activeOrders.length;
-        return `<button type="button" data-action="stock-filter" data-id="${esc(value)}" class="${this.stockFilter === value ? "active" : ""}" aria-pressed="${this.stockFilter === value}"><span>${esc(label)}</span><b>${stockCount}</b></button>`;
+      this.heading("全部订单", btn("导出订单", "export-orders")) +
+      `<div class="orders-layout"><aside class="stock-filter-panel craft-filter-panel" aria-label="按工艺项目分类筛选"><h2>工艺项目分类</h2><button type="button" data-action="craft-filter" data-id="" class="${!this.craftFilter ? "active" : ""}" aria-pressed="${!this.craftFilter}"><span>全部订单</span><b>${activeOrders.length}</b></button>${this.data.craftCategories.filter((category) => category.enabled || activeOrders.some((order) => order.craftCategory === category.name)).map((category) => {
+        const categoryOrders = activeOrders.filter((order) => order.craftCategory === category.name);
+        const active = this.craftFilter === category.name;
+        return `<div class="craft-filter-group"><button type="button" data-action="craft-filter" data-id="${esc(category.name)}" class="${active ? "active" : ""}" aria-pressed="${active}"><span>${esc(category.name)}</span><b>${categoryOrders.length}</b></button></div>`;
       }).join("")}</aside>${this.panel(
         "订单列表",
         this.toolbar(
@@ -531,12 +576,29 @@ export class WorkspaceUI {
       )}</div>`
     );
   }
+  proxyPrintOrders(rows) {
+    if (!rows.length) return `<div class="proxy-print-empty">暂无${esc(this.query ? "符合搜索条件的" : "")}订单</div>`;
+    return `<div class="proxy-print-orders">${rows.map((order) => `<article class="proxy-print-order" data-order="${esc(order.id)}"><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small></div><div class="proxy-print-order-actions">${tag(order.status)}${btn("查看 / 复核", "order", order.id)}</div></article>`).join("")}</div>`;
+  }
+  proxyPrint() {
+    const rows = this.data.orders.filter((order) => !order.archived && this.matches(order));
+    return this.heading("代打单") +
+      this.toolbar('<span class="muted">按上传订单时选择的库存状态自动分组</span>') +
+      `<div class="proxy-stock-grid">${STOCK_STATES.map((state) => {
+        const orders = rows.filter((order) => order.stockStatus === state);
+        return `<section class="proxy-stock-column" data-stock="${esc(state)}"><header><div><h2>${esc(state)}</h2><p>${state === "有货" ? "可继续安排代打单" : "等待补货后再处理"}</p></div><b>${orders.length}</b></header>${this.proxyPrintOrders(orders)}</section>`;
+      }).join("")}</div>`;
+  }
   orderFields() {
     return [
       field("externalId", "Etsy / 平台订单号"),
       field("store", "店铺", "select", {
         required: true,
         options: this.data.stores.filter((s) => s.enabled).map((s) => s.name),
+      }),
+      field("craftCategory", "工艺项目分类", "select", {
+        required: true,
+        options: [["", "请选择工艺项目分类"], ...this.data.craftCategories.filter((category) => category.enabled).map((category) => category.name)],
       }),
       field("stockStatus", "库存状态", "select", {
         required: true,
@@ -727,7 +789,7 @@ export class WorkspaceUI {
     });
     this.dialogForm("订单详情 · " + (o.externalId || o.number),
       `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}${deleteOrderButton(o)}</div>
-      <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>库存状态</small><strong>${stockTag(o.stockStatus)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单总额</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
+      <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>工艺项目分类</small><strong>${esc(o.craftCategory)}</strong></div><div><small>库存状态</small><strong>${stockTag(o.stockStatus)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单总额</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
       <ol class="order-progress">${steps.map((name, i) => `<li class="${i <= step ? "done" : ""}" ${i === step ? 'aria-current="step"' : ""}>${name}</li>`).join("")}</ol>
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
@@ -796,7 +858,21 @@ export class WorkspaceUI {
       this.imageUrls = this.imageUrls.filter((url) => url !== image.src);
     }
   }
+  viewableImage(target) {
+    const image = target?.closest?.("img.image-viewer-trigger");
+    return image && !image.closest("#imageViewerDialog, #printArea") ? image : null;
+  }
+  enhanceImages(root) {
+    for (const image of root.querySelectorAll("img:not(#imageViewerDialog img):not(#printArea img)")) {
+      image.classList.add("image-viewer-trigger");
+      if (image.closest("button, a")) continue;
+      image.tabIndex = 0;
+      image.setAttribute("role", "button");
+      image.setAttribute("aria-label", `查看${image.alt || "图片"}原图`);
+    }
+  }
   async hydrateImages(root) {
+    this.enhanceImages(root);
     for (const image of root.querySelectorAll("img[data-image-file]")) {
       if (!image.isConnected || image.src.startsWith("blob:")) continue;
       try {
@@ -807,6 +883,33 @@ export class WorkspaceUI {
         image.src = url;
       } catch { image.alt = "图片暂不可用"; }
     }
+  }
+  async openImageViewer(imageOrFileId, label = "图片") {
+    let src;
+    let cleanup = null;
+    let alt = label;
+    if (typeof imageOrFileId === "string") {
+      const file = await this.fileDb("get", imageOrFileId);
+      if (!file) throw new Error("未找到原图；备份文件不包含图片原件。");
+      if (!String(file.blob?.type || "").startsWith("image/"))
+        throw new Error("该文件不是可预览的图片。");
+      src = URL.createObjectURL(file.blob);
+      cleanup = () => URL.revokeObjectURL(src);
+      alt = file.name || label;
+    } else {
+      const image = imageOrFileId;
+      alt = image.alt || label;
+      if (image.dataset.imageFile)
+        return this.openImageViewer(image.dataset.imageFile, alt);
+      src = image.currentSrc || image.src;
+      if (!src) throw new Error("图片仍在加载，请稍后再试。");
+    }
+    if (this.imageDialog.open) this.imageDialog.close();
+    this.imageViewerReturnFocus = document.activeElement;
+    this.imageViewerCleanup = cleanup;
+    this.imageDialog.innerHTML = `<div class="image-viewer-shell"><header><h2>${esc(alt)}</h2><button type="button" class="image-viewer-close" data-image-close aria-label="关闭原图">关闭</button></header><div class="image-viewer-stage"><img src="${esc(src)}" alt="${esc(alt)}"></div><p>原始图片 · 按 Esc 或点击遮罩关闭</p></div>`;
+    this.imageDialog.showModal();
+    this.imageDialog.querySelector("[data-image-close]").focus();
   }
   async attachmentDb() {
     return new Promise((resolve, reject) => {
@@ -871,7 +974,7 @@ export class WorkspaceUI {
                 `<tr class="${o?.id === r.id ? "selected-row" : ""}"><td>${esc(r.number)}<small>${esc(r.product)}</small></td><td>${esc(r.recipient)}</td><td>${esc(r.country)}</td><td><div class="row-actions">${btn("选择", "select", r.id)}${deleteOrderButton(r)}</div></td></tr>`,
             ),
           ),
-      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">创建后生成以 DEMO 开头的演练单号，并进入仓库任务，不调用物流商接口。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“我的订单”完成复核。"))}</div>` +
+      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">创建后生成以 DEMO 开头的演练单号，并进入仓库任务，不调用物流商接口。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“全部订单”完成复核。"))}</div>` +
       this.panel(
         "常用物流方案",
         table(
@@ -892,7 +995,7 @@ export class WorkspaceUI {
       .map((item) => {
         const title = item.title || order.product || "商品";
         const photo = item.imageFileId
-          ? `<button type="button" class="shipping-product-image" data-action="view-file" data-id="${esc(item.imageFileId)}" aria-label="查看 ${esc(title)} 商品大图"><img data-image-file="${esc(item.imageFileId)}" alt="${esc(title)}"></button>`
+          ? `<button type="button" class="shipping-product-image" data-action="view-image" data-id="${esc(item.imageFileId)}" aria-label="查看 ${esc(title)} 商品原图"><img data-image-file="${esc(item.imageFileId)}" alt="${esc(title)}"></button>`
           : `<div class="shipping-product-image shipping-product-placeholder">暂无图片</div>`;
         return `<article class="shipping-product">${photo}<div class="shipping-product-details"><h4>${esc(title)} × ${esc(item.quantity)}</h4><dl><dt>规格</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></dl><dl><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></dl></div></article>`;
       })
@@ -1134,7 +1237,7 @@ export class WorkspaceUI {
     return (
       this.heading("业务设置") +
       this.catalogTabs(
-        ["stores", "warehouses", "presets", "skus", "templates", "prices"],
+        ["craftCategories", "stores", "warehouses", "presets", "skus", "templates", "prices"],
         key,
       ) +
       this.catalog(key)
@@ -1276,6 +1379,12 @@ export class WorkspaceUI {
       case "delete-order":
         this.deleteOrderDialog(id);
         break;
+      case "toggle-processed": {
+        const processed = await this.store.toggleOrderProcessed(id);
+        this.toast(processed ? "订单已标记为已处理" : "订单已标记为未处理");
+        this.render();
+        break;
+      }
       case "select":
         this.selection = id;
         this.render();
@@ -1284,8 +1393,8 @@ export class WorkspaceUI {
         this.filter = id;
         this.render();
         break;
-      case "stock-filter":
-        this.stockFilter = id;
+      case "craft-filter":
+        this.craftFilter = id;
         this.pageNumber = 1;
         this.selected.clear();
         this.render();
@@ -1504,6 +1613,9 @@ export class WorkspaceUI {
         break;
       case "view-file":
         await this.viewFile(id);
+        break;
+      case "view-image":
+        await this.openImageViewer(id);
         break;
       case "customer-report": {
         const totals = new Map();

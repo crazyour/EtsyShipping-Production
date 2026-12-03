@@ -31,7 +31,7 @@ try {
     const store = new WorkspaceStore(localStorage, "admin");
     const draft = { store: "Delete Test Shop", recipient: "Example Buyer", country: "US", city: "Seattle", postal: "98101",
       address: "100 Example Street", quantity: 1, amount: 12, currency: "USD", stockStatus: "有货", sourceType: "pdf",
-      items: [{ title: "Bookmark", quantity: 1, unitPrice: 12, sku: "BM-01", imageFileId: "SHARED-IMAGE" }],
+      items: [{ title: "Bookmark", quantity: 1, unitPrice: 12, sku: "BM-01", variation: "Size: 20 x 8 cm\nColor: Gold", customization: "Engrave: Alice", imageFileId: "SHARED-IMAGE" }],
       source: { fileId: "SHARED-PDF", sha256: "delete-test", imageChoices: [{ fileId: "SHARED-IMAGE" }] } };
     const first = store.saveOrder({ ...draft, externalId: "DELETE-FIRST", attachments: [{ id: "FIRST-ONLY", name: "note.pdf" }] });
     const second = store.saveOrder({ ...draft, externalId: "DELETE-SECOND" });
@@ -68,6 +68,22 @@ try {
   assert.equal((await state()).orders.some((o) => o.id === ids.shipping), false);
   await navigate();
   await page.waitForFunction(() => [...document.querySelectorAll(".order-card img")].every((image) => image.naturalWidth > 0));
+  await page.locator('.stock-filter-panel [data-action="craft-filter"][data-id="未分类"]').click();
+  assert.equal(await page.locator(".order-card").count(), 2);
+  await page.locator('.stock-filter-panel [data-action="craft-filter"][data-id=""]').click();
+  assert.equal(await page.locator(".order-card-items").count(), 0, "order cards omit the product description row");
+  assert.match(await page.locator(`.order-card[data-order="${ids.first}"]`).innerText(), /颜色\s+Gold[\s\S]*尺寸\s+20 x 8 cm[\s\S]*数量\s+× 1[\s\S]*定制内容\s+Engrave: Alice/);
+  await page.locator(".order-card img").first().click();
+  await page.locator("#imageViewerDialog[open]").waitFor();
+  assert.equal(await page.locator("#imageViewerDialog img").evaluate((image) => image.naturalWidth > 0), true);
+  await page.locator("#imageViewerDialog [data-image-close]").click();
+  await page.locator("#imageViewerDialog[open]").waitFor({ state: "hidden" });
+  const processButton = page.locator(`.order-card[data-order="${ids.first}"] [data-action="toggle-processed"]`);
+  assert.equal(await processButton.innerText(), "未处理");
+  await processButton.click();
+  await page.waitForFunction((id) => document.querySelector(`.order-card[data-order="${id}"] [data-action="toggle-processed"]`)?.textContent === "已处理", ids.first);
+  assert.equal(await page.locator(`.order-card[data-order="${ids.first}"] [data-action="toggle-processed"]`).innerText(), "已处理");
+  assert.equal((await state()).orders.find((order) => order.id === ids.first).processed, true);
   assert.equal(await page.locator('.order-card [data-action="delete-order"]').count(), 2);
   await page.locator(`.order-card[data-order="${ids.first}"] .order-check`).check();
   await page.locator(`[data-action="delete-order"][data-id="${ids.first}"]`).click();
@@ -88,6 +104,11 @@ try {
   await page.screenshot({ path: "test-output/order-delete-card-mobile.png", fullPage: true });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.locator(`[data-action="order"][data-id="${ids.second}"]`).click();
+  await page.locator("#workDialog .product-thumb").first().click();
+  await page.locator("#imageViewerDialog[open]").waitFor();
+  assert.equal(await page.locator("#workDialog[open]").count(), 1, "image viewer keeps the order detail open");
+  await page.keyboard.press("Escape");
+  await page.locator("#imageViewerDialog[open]").waitFor({ state: "hidden" });
   await page.locator('#workDialog [data-action="delete-order"]').click();
   await page.getByRole("button", { name: "确认删除", exact: true }).waitFor();
   assert.match(await page.locator("#workDialog").innerText(), /1 条物流记录、1 条仓库任务、1 条人工回填记录/);

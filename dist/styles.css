@@ -799,6 +799,89 @@ button.shipping-product-image:hover {
   display: block;
   margin: auto;
 }
+.image-viewer-trigger {
+  cursor: zoom-in;
+}
+.image-viewer-trigger:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}
+.image-viewer-dialog {
+  width: min(1180px, calc(100% - 24px));
+  max-height: 96vh;
+  border: 0;
+  background: #0b1220;
+  color: #fff;
+  box-shadow: 0 28px 100px #02061799;
+}
+.image-viewer-dialog::backdrop {
+  background: #020617d9;
+}
+.image-viewer-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: 96vh;
+}
+.image-viewer-shell > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 16px;
+  background: #0f172a;
+  border-bottom: 1px solid #334155;
+}
+.image-viewer-shell h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f8fafc;
+}
+.image-viewer-close {
+  min-width: 48px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid #64748b;
+  border-radius: 4px;
+  background: #1e293b;
+  color: #fff;
+}
+.image-viewer-close:hover {
+  background: #334155;
+}
+.image-viewer-stage {
+  min-height: 180px;
+  max-height: calc(96vh - 102px);
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background-color: #111827;
+  background-image:
+    linear-gradient(45deg, #1f2937 25%, transparent 25%),
+    linear-gradient(-45deg, #1f2937 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1f2937 75%),
+    linear-gradient(-45deg, transparent 75%, #1f2937 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+}
+.image-viewer-stage img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(96vh - 134px);
+  object-fit: contain;
+}
+.image-viewer-shell > p {
+  margin: 0;
+  padding: 8px 16px;
+  background: #0f172a;
+  color: #cbd5e1;
+  font-size: 11px;
+  text-align: center;
+}
 .detail-grid {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr) 110px minmax(0, 1fr);

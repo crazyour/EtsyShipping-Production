@@ -40,8 +40,13 @@ function syncPdfOrderNumbers(data) {
   }
 }
 function syncOrderDefaults(data) {
-  for (const order of data.orders || [])
+  if (!data || typeof data !== "object") return;
+  if (!Array.isArray(data.craftCategories))
+    data.craftCategories = [{ id: "CRAFT-UNCATEGORIZED", name: "未分类", notes: "旧订单及尚未归类的订单", enabled: true }];
+  for (const order of data.orders || []) {
     if (!Object.hasOwn(order, "stockStatus")) order.stockStatus = "有货";
+    if (!String(order.craftCategory || "").trim()) order.craftCategory = "未分类";
+  }
 }
 const field = (key, label, type = "text", options = {}) => ({
   key,
@@ -50,6 +55,14 @@ const field = (key, label, type = "text", options = {}) => ({
   ...options,
 });
 export const catalogs = {
+  craftCategories: {
+    title: "工艺项目分类",
+    singular: "工艺项目分类",
+    fields: [
+      field("name", "分类名称", "text", { required: true }),
+      field("notes", "分类说明", "textarea"),
+    ],
+  },
   stores: {
     title: "店铺资料",
     singular: "店铺",
@@ -315,6 +328,14 @@ export function seedWorkspace() {
         status: "待回填",
       },
     ],
+    craftCategories: [
+      {
+        id: "CRAFT-UNCATEGORIZED",
+        name: "未分类",
+        notes: "旧订单及尚未归类的订单",
+        enabled: true,
+      },
+    ],
     stores: [
       {
         id: "ST-01",
@@ -481,6 +502,7 @@ export class WorkspaceStore {
     syncPdfOrderNumbers(this.data);
   }
   validate(data) {
+    syncOrderDefaults(data);
     if (
       !data ||
       data.version !== 1 ||
@@ -516,6 +538,10 @@ export class WorkspaceStore {
           !Number.isInteger(o.quantity) ||
           o.quantity < 1 ||
           !Number.isFinite(o.amount) ||
+          (o.processed !== undefined && typeof o.processed !== "boolean") ||
+          typeof o.craftCategory !== "string" ||
+          !o.craftCategory.trim() ||
+          !data.craftCategories.some((category) => category.name === o.craftCategory) ||
           !ORDER_STATES.includes(o.status) ||
           !STOCK_STATES.includes(o.stockStatus ?? "有货"),
       )
@@ -586,6 +612,7 @@ export class WorkspaceStore {
   }
   saveOrder(values, id) {
     values = { ...values };
+    values.craftCategory = String(values.craftCategory || "未分类").trim();
     const allowDuplicateOrderNumber = !id && values.allowDuplicateOrderNumber === true;
     const overwriteExisting = Boolean(id && values.overwriteExisting === true);
     delete values.allowDuplicateOrderNumber;
@@ -633,6 +660,8 @@ export class WorkspaceStore {
       throw new Error("请选择支持的币种。");
     if (!STOCK_STATES.includes(values.stockStatus))
       throw new Error("请选择库存状态：有货或缺货。");
+    if (!this.data.craftCategories.some((category) => category.name === values.craftCategory))
+      throw new Error("请选择有效的工艺项目分类。");
     if (
       !Number.isFinite(Number(values.weight || 0)) ||
       Number(values.weight || 0) < 0
@@ -724,6 +753,15 @@ export class WorkspaceStore {
         const o = d.orders.find((o) => o.id === id);
         this.applyReview(d, id, o?.items?.length ? o.items.map((i) => i.sku) : o?.sku);
       }
+    });
+  }
+  toggleOrderProcessed(id) {
+    return this.commit("切换订单处理标记", id, (d) => {
+      const order = d.orders.find((row) => row.id === id);
+      if (!order) throw new Error("订单不存在。");
+      order.processed = !Boolean(order.processed);
+      order.updatedAt = now();
+      return order.processed;
     });
   }
   createShipment(orderId, values) {
@@ -924,7 +962,10 @@ export class WorkspaceStore {
               d.tasks.some((t) => t.warehouse === row.name)) ||
             (key === "skus" &&
               row.code !== values.code &&
-              d.orders.some((o) => o.sku === row.code)))
+              d.orders.some((o) => o.sku === row.code)) ||
+            (key === "craftCategories" &&
+              row.name !== values.name &&
+              d.orders.some((o) => o.craftCategory === row.name)))
         )
           throw new Error(
             "该标识已被业务引用，请保留原名称或代码；可停用后创建新资料。",
@@ -946,6 +987,9 @@ export class WorkspaceStore {
     this.commit("切换资料启用状态", id, (d) => {
       const row = d[key]?.find((r) => r.id === id);
       if (!row) throw new Error("资料不存在。");
+      if (key === "craftCategories" && row.enabled &&
+          d.craftCategories.filter((category) => category.enabled).length <= 1)
+        throw new Error("至少保留一个启用的工艺项目分类。");
       row.enabled = !row.enabled;
     });
   }
