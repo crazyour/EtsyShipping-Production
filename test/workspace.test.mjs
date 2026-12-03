@@ -119,6 +119,44 @@ test("invalid state transitions do not write or partially mutate records", () =>
     "已取消",
   );
 });
+test("preparing shipment queues proxy printing and atomically deducts SKU inventory", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  assert.equal(store.data.orders.some((row) => row.proxyPrintStatus), false);
+  const inventory = store.data.inventory.find((row) => row.sku === "BM-01");
+  store.saveCatalog("inventory", { sku: inventory.sku, quantity: 5, imageFileId: inventory.imageFileId }, inventory.id);
+  const id = store.saveOrder({ ...order, externalId: "INVENTORY-OK" });
+  store.review(id, "BM-01");
+  const result = store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  assert.equal(result.stockStatus, "有货");
+  assert.deepEqual(result.deductions, [{ sku: "BM-01", quantity: 2 }]);
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3);
+  assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, "有货");
+  assert.throws(() => store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 }), /复核/);
+  const shipment = store.data.shipments.find((row) => row.orderId === id);
+  store.cancelShipment(shipment.id, "重新选择物流");
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 5);
+  assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, undefined);
+
+  store.importInventory([{ sku: "BM-01", quantity: "1" }, { sku: "NEW-SKU", quantity: "7" }]);
+  assert.equal(store.data.inventory.find((row) => row.sku === "NEW-SKU").quantity, 7);
+  const shortageId = store.saveOrder({ ...order, externalId: "INVENTORY-SHORT" });
+  store.review(shortageId, "BM-01");
+  const shortage = store.createShipment(shortageId, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  assert.equal(shortage.stockStatus, "缺货");
+  assert.match(shortage.shortages.join(" "), /需要 2，当前 1/);
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 1);
+  assert.equal(store.data.orders.find((row) => row.id === shortageId).proxyPrintStatus, "缺货");
+  const bmInventory = store.data.inventory.find((row) => row.sku === "BM-01");
+  store.saveCatalog("inventory", { sku: "BM-01", quantity: 5, imageFileId: bmInventory.imageFileId }, bmInventory.id);
+  const refreshed = store.refreshProxyPrint();
+  assert.deepEqual(refreshed, { checked: 1, moved: 1, deducted: 2 });
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3);
+  assert.equal(store.data.orders.find((row) => row.id === shortageId).proxyPrintStatus, "有货");
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3, "refresh does not deduct available orders twice");
+  assert.throws(() => store.importInventory([{ sku: "BAD", quantity: "1.5" }]), /整数/);
+  assert.throws(() => store.importInventory([{ sku: "DUP", quantity: 1 }, { sku: "DUP", quantity: 2 }]), /重复 SKU/);
+});
 test("duplicate orders, negative values and invalid countries are rejected", () => {
   const s = new WorkspaceStore(memory());
   s.saveOrder(order);
@@ -146,19 +184,27 @@ test("historical orders without inventory status default to in stock", () => {
   assert.equal(store.data.orders.every((row) => row.stockStatus === "有货"), true);
   assert.equal(store.data.orders.every((row) => row.craftCategory === "未分类"), true);
   assert.deepEqual(store.data.craftCategories.map((category) => category.name), ["未分类"]);
+  assert.equal(store.data.craftCategories[0].parentId, "");
   store.saveSettings(store.data.settings);
   assert.equal(JSON.parse(storage.value).orders.every((row) => row.stockStatus === "有货"), true);
 });
 test("admins create craft categories and orders keep a valid category", () => {
   const store = new WorkspaceStore(memory());
   store.saveCatalog("craftCategories", { name: "激光雕刻", notes: "木材与金属激光加工" });
-  const category = store.data.craftCategories.find((row) => row.name === "激光雕刻");
-  assert.equal(category.enabled, true);
-  const id = store.saveOrder({ ...order, externalId: "CRAFT-001", craftCategory: "激光雕刻", stockStatus: "缺货" });
-  assert.equal(store.data.orders.find((row) => row.id === id).craftCategory, "激光雕刻");
-  assert.throws(() => store.saveCatalog("craftCategories", { name: "改名" }, category.id), /已被业务引用/);
-  store.toggleCatalog("craftCategories", category.id);
-  assert.equal(store.data.craftCategories.find((row) => row.id === category.id).enabled, false);
+  const parent = store.data.craftCategories.find((row) => row.name === "激光雕刻");
+  assert.equal(parent.enabled, true);
+  assert.equal(parent.parentId, "");
+  store.saveCatalog("craftCategories", { name: "精细雕刻", parentId: parent.id, notes: "下级分类" });
+  const child = store.data.craftCategories.find((row) => row.name === "精细雕刻");
+  assert.equal(child.parentId, parent.id);
+  const id = store.saveOrder({ ...order, externalId: "CRAFT-001", craftCategory: "精细雕刻", stockStatus: "缺货" });
+  assert.equal(store.data.orders.find((row) => row.id === id).craftCategory, "精细雕刻");
+  assert.throws(() => store.saveCatalog("craftCategories", { name: "改名", parentId: parent.id }, child.id), /已被业务引用/);
+  assert.throws(() => store.saveCatalog("craftCategories", { name: "三级分类", parentId: child.id }), /最多支持两级/);
+  assert.throws(() => store.toggleCatalog("craftCategories", parent.id), /下级分类/);
+  store.toggleCatalog("craftCategories", child.id);
+  store.toggleCatalog("craftCategories", parent.id);
+  assert.equal(store.data.craftCategories.find((row) => row.id === parent.id).enabled, false);
   assert.throws(() => store.saveOrder({ ...order, externalId: "BAD-CRAFT", craftCategory: "不存在" }), /工艺项目分类/);
 });
 test("manual processed marker toggles independently and persists after reload", () => {

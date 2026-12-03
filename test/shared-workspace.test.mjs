@@ -10,6 +10,7 @@ import handler from "../api/workspace.js";
 
 const operation = (action, args, revision = 0) => ({ action, args, revision, operationId: randomUUID() });
 const pdf = (id = "PDF-test") => ({ id, name: "example.pdf", base64: Buffer.from("%PDF-1.4\nSynthetic fixture").toString("base64") });
+const png = (id = "INVIMG-test") => ({ id, name: "inventory.png", base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zt9sAAAAASUVORK5CYII=" });
 
 test("two server instances share records; concurrent writes use revision CAS and never overwrite", async () => {
   const f = sharedFixture(), other = createWorkspaceService(f.run);
@@ -69,6 +70,16 @@ test("files are immutable, missing attachments prevent saves, and shared files a
   assert.equal((await service.getFile("PDF-test")).base64, pdf().base64);
   await service.mutate(operation("deleteOrder", [b.result], 3), "admin");
   await assert.rejects(service.getFile("PDF-test"), { status: 404 });
+});
+test("optional inventory images remain attached to inventory records", async () => {
+  const fixture = sharedFixture(), { service } = fixture;
+  await service.putFile(png());
+  const inventory = (await service.read()).data.inventory.find((row) => row.sku === "BM-01");
+  await service.mutate(operation("saveCatalog", ["inventory", { sku: inventory.sku, quantity: inventory.quantity, imageFileId: "INVIMG-test" }, inventory.id]), "admin");
+  assert.equal(fixture.expires.has(`${workspacePrefix()}:file:INVIMG-test`), false);
+  assert.equal((await service.getFile("INVIMG-test")).name, "inventory.png");
+  await service.mutate(operation("saveCatalog", ["inventory", { sku: inventory.sku, quantity: inventory.quantity, imageFileId: "" }, inventory.id], 1), "admin");
+  await assert.rejects(service.getFile("INVIMG-test"), { status: 404 });
 });
 test("legacy migration merges independent browsers, skips examples, remaps IDs and never resurrects deletions", async () => {
   const { service } = sharedFixture(), legacyA = memoryStore(seedWorkspace(), "admin"), legacyB = memoryStore(seedWorkspace(), "admin");

@@ -1,4 +1,4 @@
-import { STORAGE_KEY, orderFileIds } from "./workspace-store.js";
+import { STORAGE_KEY, workspaceFileIds } from "./workspace-store.js";
 import { emptyWorkspace, memoryStore, sharedMethods, legacyOrders, legacyKey } from "./workspace-sharing.js";
 
 export class CloudWorkspaceStore {
@@ -75,7 +75,7 @@ export class CloudWorkspaceStore {
     for (const key of ["shipments", "tasks", "returns"]) legacy[key] = legacy[key].filter((r) => ids.has(r.orderId));
     const files = new Map();
     let missing = 0;
-    for (const id of new Set(pending.flatMap(orderFileIds))) {
+    for (const id of workspaceFileIds(legacy)) {
       const file = await readLocalFile(id);
       if (!file) { files.set(id, ""); missing++; continue; }
       const digest = await crypto.subtle.digest("SHA-256", await file.blob.arrayBuffer());
@@ -89,6 +89,8 @@ export class CloudWorkspaceStore {
       if (order.attachments) order.attachments = order.attachments.flatMap((a) => files.get(a.id) ? [{ ...a, id: files.get(a.id) }] : []);
       for (const item of order.items || []) if (item.imageFileId) item.imageFileId = files.get(item.imageFileId) || "";
     }
+    for (const row of legacy.inventory || [])
+      if (row.imageFileId) row.imageFileId = files.get(row.imageFileId) || "";
     let result;
     for (let attempt = 0; attempt < 3; attempt++) {
       try { result = await this.migrate(legacy); break; }

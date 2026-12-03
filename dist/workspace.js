@@ -121,6 +121,7 @@ export class WorkspaceUI {
     this.storeFilter = "";
     this.countryFilter = "";
     this.craftFilter = "";
+    this.proxyStockFilter = "";
     this.pageNumber = 1;
     this.selected = new Set();
     this.clickHandler = (e) => {
@@ -299,6 +300,7 @@ export class WorkspaceUI {
     this.storeFilter = "";
     this.countryFilter = "";
     this.craftFilter = "";
+    this.proxyStockFilter = "";
     this.selection = "";
     this.pageNumber = 1;
     this.selected.clear();
@@ -543,13 +545,47 @@ export class WorkspaceUI {
         <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${btn("查看 / 复核", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
+  craftCategoryNames(name) {
+    if (!name) return [];
+    const category = this.data.craftCategories.find((row) => row.name === name);
+    if (!category || category.parentId) return [name];
+    return [name, ...this.data.craftCategories.filter((row) => row.parentId === category.id).map((row) => row.name)];
+  }
+  craftCategoryOptions() {
+    const enabled = this.data.craftCategories.filter((category) => category.enabled);
+    const topLevel = enabled.filter((category) => !category.parentId);
+    return topLevel.flatMap((category) => [
+      [category.name, category.name],
+      ...enabled.filter((child) => child.parentId === category.id).map((child) => [child.name, `　└ ${child.name}`]),
+    ]);
+  }
+  craftFilterPanel(activeOrders) {
+    const referenced = (category) => activeOrders.some((order) => order.craftCategory === category.name);
+    const topLevel = this.data.craftCategories.filter((category) => !category.parentId).filter((category) => {
+      const children = this.data.craftCategories.filter((child) => child.parentId === category.id);
+      return category.enabled || referenced(category) || children.some((child) => child.enabled || referenced(child));
+    });
+    return `<aside class="stock-filter-panel craft-filter-panel" aria-label="按工艺项目分类筛选"><h2>工艺项目分类</h2><button type="button" data-action="craft-filter" data-id="" class="${!this.craftFilter ? "active" : ""}" aria-pressed="${!this.craftFilter}"><span>全部订单</span><b>${activeOrders.length}</b></button>${topLevel.map((category) => {
+      const categoryNames = this.craftCategoryNames(category.name);
+      const categoryOrders = activeOrders.filter((order) => categoryNames.includes(order.craftCategory));
+      const children = this.data.craftCategories.filter((child) => child.parentId === category.id && (child.enabled || referenced(child)));
+      const active = this.craftFilter === category.name;
+      const childActive = children.some((child) => this.craftFilter === child.name);
+      return `<div class="craft-filter-group${childActive ? " has-active-child" : ""}"><button type="button" data-action="craft-filter" data-id="${esc(category.name)}" class="${active ? "active" : ""}" aria-pressed="${active}"><span>${esc(category.name)}</span><b>${categoryOrders.length}</b></button>${children.length ? `<div class="craft-subcategory-list" aria-label="${esc(category.name)}的下级分类">${children.map((child) => {
+        const exactOrders = activeOrders.filter((order) => order.craftCategory === child.name);
+        const isActive = this.craftFilter === child.name;
+        return `<button type="button" data-action="craft-filter" data-id="${esc(child.name)}" class="craft-subcategory${isActive ? " active" : ""}" aria-pressed="${isActive}"><span>${esc(child.name)}</span><b>${exactOrders.length}</b></button>`;
+      }).join("")}</div>` : ""}</div>`;
+    }).join("")}</aside>`;
+  }
   orders() {
     const activeOrders = this.data.orders.filter((order) => !order.archived);
+    const craftCategoryNames = new Set(this.craftCategoryNames(this.craftFilter));
     const rows = this.data.orders.filter(
       (o) =>
         !o.archived &&
         this.matches(o) &&
-        (!this.craftFilter || o.craftCategory === this.craftFilter) &&
+        (!this.craftFilter || craftCategoryNames.has(o.craftCategory)) &&
         (!this.filter || o.status === this.filter) &&
         (!this.storeFilter || o.store === this.storeFilter) &&
         (!this.countryFilter ||
@@ -559,11 +595,7 @@ export class WorkspaceUI {
     this.pageNumber = Math.min(this.pageNumber, count);
     return (
       this.heading("全部订单", btn("导出订单", "export-orders")) +
-      `<div class="orders-layout"><aside class="stock-filter-panel craft-filter-panel" aria-label="按工艺项目分类筛选"><h2>工艺项目分类</h2><button type="button" data-action="craft-filter" data-id="" class="${!this.craftFilter ? "active" : ""}" aria-pressed="${!this.craftFilter}"><span>全部订单</span><b>${activeOrders.length}</b></button>${this.data.craftCategories.filter((category) => category.enabled || activeOrders.some((order) => order.craftCategory === category.name)).map((category) => {
-        const categoryOrders = activeOrders.filter((order) => order.craftCategory === category.name);
-        const active = this.craftFilter === category.name;
-        return `<div class="craft-filter-group"><button type="button" data-action="craft-filter" data-id="${esc(category.name)}" class="${active ? "active" : ""}" aria-pressed="${active}"><span>${esc(category.name)}</span><b>${categoryOrders.length}</b></button></div>`;
-      }).join("")}</aside>${this.panel(
+      `<div class="orders-layout">${this.craftFilterPanel(activeOrders)}${this.panel(
         "订单列表",
         this.toolbar(
           `<label>订单状态<select id="statusFilter">${options(["", ...ORDER_STATES], this.filter)}</select></label><label>店铺<select id="storeFilter">${options([["", "全部店铺"], ...new Set([...this.data.stores.map((s) => s.name), ...this.data.orders.map((o) => o.store)])], this.storeFilter)}</select></label><label>国家<input id="countryFilter" value="${esc(this.countryFilter)}" placeholder="US / GB" maxlength="2"></label>`,
@@ -578,16 +610,22 @@ export class WorkspaceUI {
   }
   proxyPrintOrders(rows) {
     if (!rows.length) return `<div class="proxy-print-empty">暂无${esc(this.query ? "符合搜索条件的" : "")}订单</div>`;
-    return `<div class="proxy-print-orders">${rows.map((order) => `<article class="proxy-print-order" data-order="${esc(order.id)}"><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small></div><div class="proxy-print-order-actions">${tag(order.status)}${btn("查看 / 复核", "order", order.id)}</div></article>`).join("")}</div>`;
+    return `<div class="proxy-print-orders">${rows.map((order) => `<article class="proxy-print-order" data-order="${esc(order.id)}"><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small>${order.proxyPrintStatus === "缺货" && order.proxyPrintShortages?.length ? `<small class="proxy-stock-reason">${esc(order.proxyPrintShortages.join("；"))}</small>` : ""}</div><div class="proxy-print-order-actions">${stockTag(order.proxyPrintStatus)}${tag(order.status)}${btn("查看 / 复核", "order", order.id)}</div></article>`).join("")}</div>`;
   }
   proxyPrint() {
-    const rows = this.data.orders.filter((order) => !order.archived && this.matches(order));
-    return this.heading("代打单") +
-      this.toolbar('<span class="muted">按上传订单时选择的库存状态自动分组</span>') +
-      `<div class="proxy-stock-grid">${STOCK_STATES.map((state) => {
-        const orders = rows.filter((order) => order.stockStatus === state);
-        return `<section class="proxy-stock-column" data-stock="${esc(state)}"><header><div><h2>${esc(state)}</h2><p>${state === "有货" ? "可继续安排代打单" : "等待补货后再处理"}</p></div><b>${orders.length}</b></header>${this.proxyPrintOrders(orders)}</section>`;
-      }).join("")}</div>`;
+    const allRows = this.data.orders.filter((order) => !order.archived && STOCK_STATES.includes(order.proxyPrintStatus) && this.matches(order));
+    const rows = allRows.filter((order) => !this.proxyStockFilter || order.proxyPrintStatus === this.proxyStockFilter);
+    const filterButton = (label, value, count, kind = "") => {
+      const active = this.proxyStockFilter === value;
+      return `<button type="button" data-action="proxy-stock-filter" data-id="${esc(value)}" class="${active ? "active " : ""}${kind}" aria-pressed="${active}"><span>${esc(label)}</span><b>${count}</b></button>`;
+    };
+    const filters = `<aside class="stock-filter-panel proxy-filter-panel" aria-label="按库存状态筛选"><h2>库存状态</h2>${filterButton("全部订单", "", allRows.length)}${STOCK_STATES.map((state) => filterButton(state, state, allRows.filter((order) => order.proxyPrintStatus === state).length, state === "有货" ? "stock-available" : "stock-missing")).join("")}</aside>`;
+    const description = this.proxyStockFilter === "有货" ? "可继续安排代打单" : this.proxyStockFilter === "缺货" ? "等待补货后再处理" : "显示全部有货和缺货订单";
+    return this.heading("代打单", btn("刷新代打单", "refresh-proxy-print", "", true)) +
+      `<div class="orders-layout proxy-print-layout">${filters}${this.panel(
+        "代打单列表",
+        this.toolbar(`<span class="muted">${esc(description)} · 共 ${rows.length} 笔</span>`) + this.proxyPrintOrders(rows),
+      )}</div>`;
   }
   orderFields() {
     return [
@@ -598,7 +636,7 @@ export class WorkspaceUI {
       }),
       field("craftCategory", "工艺项目分类", "select", {
         required: true,
-        options: [["", "请选择工艺项目分类"], ...this.data.craftCategories.filter((category) => category.enabled).map((category) => category.name)],
+        options: [["", "请选择工艺项目分类"], ...this.craftCategoryOptions()],
       }),
       field("stockStatus", "库存状态", "select", {
         required: true,
@@ -974,7 +1012,7 @@ export class WorkspaceUI {
                 `<tr class="${o?.id === r.id ? "selected-row" : ""}"><td>${esc(r.number)}<small>${esc(r.product)}</small></td><td>${esc(r.recipient)}</td><td>${esc(r.country)}</td><td><div class="row-actions">${btn("选择", "select", r.id)}${deleteOrderButton(r)}</div></td></tr>`,
             ),
           ),
-      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">创建后生成以 DEMO 开头的演练单号，并进入仓库任务，不调用物流商接口。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“全部订单”完成复核。"))}</div>` +
+      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">准备发货后加入代打单：库存充足时归入“有货”并扣减对应 SKU 数量；库存不足或 SKU 未建库存时归入“缺货”且不扣库存。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“全部订单”完成复核。"))}</div>` +
       this.panel(
         "常用物流方案",
         table(
@@ -1005,10 +1043,12 @@ export class WorkspaceUI {
     const o = this.data.orders.find((o) => o.id === id);
     this.dialogForm(
       "发货草稿 · " + o.number,
-      `<p class="notice">仅创建演练物流单；真实发货需要生产服务和物流商凭据。</p>${fields([field("preset", "物流方案", "select", { options: this.data.presets.filter((p) => p.enabled).map((p) => [p.id, p.name]), required: true }), field("warehouse", "发货仓库", "select", { options: this.data.warehouses.filter((w) => w.enabled).map((w) => w.name), required: true }), field("weight", "包裹重量(g)", "number", { min: 1, required: true }), field("fee", "演练运费(CNY)", "number", { min: 0 })], { weight: o.weight, fee: 0 })}<label class="check-label"><input type="checkbox" required>已核对目的国、商品申报和包裹资料</label>`,
+      `<p class="notice">确认后会核对每件商品的 SKU 库存。库存全部充足时立即扣减并加入“有货”；否则加入“缺货”且不扣库存。</p>${fields([field("preset", "物流方案", "select", { options: this.data.presets.filter((p) => p.enabled).map((p) => [p.id, p.name]), required: true }), field("warehouse", "发货仓库", "select", { options: this.data.warehouses.filter((w) => w.enabled).map((w) => w.name), required: true }), field("weight", "包裹重量(g)", "number", { min: 1, required: true }), field("fee", "演练运费(CNY)", "number", { min: 0 })], { weight: o.weight, fee: 0 })}<label class="check-label"><input type="checkbox" required>已核对目的国、商品 SKU、数量及库存扣减规则</label>`,
       async (v) => {
-        await this.store.createShipment(id, v);
-        this.toast("演练物流单已创建，仓库任务已生成");
+        const result = await this.store.createShipment(id, v);
+        this.toast(result.stockStatus === "有货"
+          ? `已加入代打单（有货），并扣减 ${result.deductions.reduce((sum, item) => sum + item.quantity, 0)} 件库存`
+          : "已加入代打单（缺货），库存未扣减");
       },
       "创建演练物流单",
     );
@@ -1237,7 +1277,7 @@ export class WorkspaceUI {
     return (
       this.heading("业务设置") +
       this.catalogTabs(
-        ["craftCategories", "stores", "warehouses", "presets", "skus", "templates", "prices"],
+        ["craftCategories", "stores", "warehouses", "presets", "inventory", "skus", "templates", "prices"],
         key,
       ) +
       this.catalog(key)
@@ -1249,28 +1289,49 @@ export class WorkspaceUI {
   catalog(key) {
     const cfg = catalogs[key];
     const fs = cfg.fields.slice(0, 5);
-    const rows = this.data[key].filter((r) => this.matches(r));
+    const rows = key === "craftCategories"
+      ? this.data[key].filter((row) => !row.parentId).flatMap((parent) => [parent, ...this.data[key].filter((row) => row.parentId === parent.id)]).filter((row) => this.matches(row))
+      : this.data[key].filter((row) => this.matches(row));
+    const catalogCell = (row, definition) => {
+      if (key === "craftCategories" && definition.key === "name")
+        return `<span class="${row.parentId ? "catalog-child-name" : "catalog-parent-name"}">${esc(row.name)}</span>`;
+      if (key === "craftCategories" && definition.key === "parentId")
+        return esc(this.data.craftCategories.find((parent) => parent.id === row.parentId)?.name || "一级分类");
+      if (key === "inventory" && definition.key === "sku")
+        return `<div class="inventory-sku-cell">${row.imageFileId ? `<img class="inventory-thumb" data-image-file="${esc(row.imageFileId)}" alt="${esc(row.sku)} 库存图片">` : '<span class="inventory-thumb inventory-thumb-empty">无图</span>'}<strong>${esc(row.sku)}</strong></div>`;
+      return esc(row[definition.key] ?? "—");
+    };
+    const inventory = key === "inventory";
     return this.panel(
       cfg.title,
       this.toolbar() +
         table(
-          [...fs.map((f) => esc(f.label)), "状态", "操作"],
+          [...fs.map((f) => esc(f.label)), ...(inventory ? [] : ["状态"]), "操作"],
           rows.map(
             (r) =>
-              `<tr>${fs.map((f) => `<td>${esc(r[f.key] ?? "—")}</td>`).join("")}<td>${tag(r.enabled ? "启用" : "停用")}</td><td><div class="row-actions">${btn("编辑", "edit-catalog", key + ":" + r.id)}${btn(r.enabled ? "停用" : "启用", "toggle-catalog", key + ":" + r.id)}${key === "templates" ? btn("预览", "template-preview", r.id) : ""}</div></td></tr>`,
+              `<tr>${fs.map((f) => `<td>${catalogCell(r, f)}</td>`).join("")}${inventory ? "" : `<td>${tag(r.enabled ? "启用" : "停用")}</td>`}<td><div class="row-actions">${key === "craftCategories" && !r.parentId && r.enabled ? btn("新建下级分类", "new-subcategory", r.id) : ""}${btn(inventory ? "更新库存" : "编辑", "edit-catalog", key + ":" + r.id)}${inventory ? "" : btn(r.enabled ? "停用" : "启用", "toggle-catalog", key + ":" + r.id)}${key === "templates" ? btn("预览", "template-preview", r.id) : ""}</div></td></tr>`,
           ),
         ),
       btn("导出 CSV", "export-catalog", key) +
         (key === "prices" ? btn("导入价格", "import-prices") : "") +
+        (inventory ? btn("上传库存", "import-inventory") : "") +
         btn("新建" + cfg.singular, "new-catalog", key, true),
     );
   }
-  catalogForm(key, id) {
+  catalogForm(key, id, initial = {}) {
+    if (key === "inventory") return this.inventoryForm(id);
     const cfg = catalogs[key];
     const row = this.data[key].find((r) => r.id === id);
+    const values = { ...initial, ...(row || {}) };
+    const definitions = key === "craftCategories" ? cfg.fields.map((definition) => {
+      if (definition.key !== "parentId") return definition;
+      const hasChildren = id && this.data.craftCategories.some((category) => category.parentId === id);
+      const parents = this.data.craftCategories.filter((category) => !category.parentId && category.id !== id && (category.enabled || category.id === values.parentId));
+      return { ...definition, options: [["", "无（一级分类）"], ...(hasChildren ? [] : parents.map((category) => [category.id, category.name]))] };
+    }) : cfg.fields;
     this.dialogForm(
-      (row ? "编辑" : "新建") + cfg.singular,
-      fields(cfg.fields, row || {}),
+      row ? "编辑" + cfg.singular : initial.parentId ? "新建下级分类" : "新建" + cfg.singular,
+      fields(definitions, values),
       async (v) => {
         await this.store.saveCatalog(key, v, id);
         this.toast("资料已保存");
@@ -1278,6 +1339,74 @@ export class WorkspaceUI {
       "保存",
       true,
     );
+  }
+  inventoryForm(id) {
+    const row = this.data.inventory.find((item) => item.id === id);
+    let pendingFile = null, pendingId = "", previewUrl = "";
+    const imageFileId = row?.imageFileId || "";
+    this.dialogForm(
+      row ? "编辑库存记录" : "新建库存记录",
+      fields(catalogs.inventory.fields, row || {}) +
+        `<section class="inventory-image-field"><label for="inventoryImageUpload">商品图片（可选）</label><input type="hidden" id="inventoryImageFileId" name="imageFileId" value="${esc(imageFileId)}"><div class="inventory-image-editor"><div class="inventory-image-preview">${imageFileId ? `<img data-image-file="${esc(imageFileId)}" alt="${esc(row.sku)} 库存图片">` : '<span>暂无图片</span>'}</div><div><input id="inventoryImageUpload" type="file" accept="image/png,image/jpeg"><p class="muted">支持 PNG 或 JPEG，单张不超过 3 MB。</p><button type="button" class="action-button" id="removeInventoryImage" ${imageFileId ? "" : "hidden"}>移除图片</button></div></div></section>`,
+      async (values) => {
+        const previous = row?.imageFileId || "";
+        let uploaded = false;
+        try {
+          if (pendingFile && values.imageFileId === pendingId) {
+            await this.fileDb("put", { id: pendingId, name: pendingFile.name, blob: pendingFile });
+            uploaded = true;
+          }
+          await this.store.saveCatalog("inventory", values, id);
+          if (previous && previous !== values.imageFileId) await this.fileDb("delete", previous);
+          this.toast("库存已更新，可到代打单刷新缺货订单");
+        } catch (error) {
+          if (uploaded) await this.fileDb("delete", pendingId).catch(() => {});
+          throw error;
+        }
+      },
+      "保存",
+      true,
+    );
+    queueMicrotask(() => {
+      const form = this.dialog.querySelector("#workForm");
+      if (!form) return;
+      const hidden = form.querySelector("#inventoryImageFileId");
+      const input = form.querySelector("#inventoryImageUpload");
+      const preview = form.querySelector(".inventory-image-preview");
+      const remove = form.querySelector("#removeInventoryImage");
+      const showImage = (src, alt) => {
+        this.releaseImages(preview);
+        preview.innerHTML = src ? `<img src="${esc(src)}" alt="${esc(alt)}">` : "<span>暂无图片</span>";
+        this.enhanceImages(preview);
+        remove.hidden = !src;
+      };
+      input.addEventListener("change", () => {
+        const file = input.files[0];
+        if (!file) return;
+        try {
+          validateOrderImage(file);
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+          previewUrl = URL.createObjectURL(file);
+          pendingFile = file;
+          pendingId = `INVIMG-${crypto.randomUUID()}`;
+          hidden.value = pendingId;
+          showImage(previewUrl, file.name);
+        } catch (error) { this.toast(error.message); }
+        input.value = "";
+      });
+      remove.addEventListener("click", () => {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = "";
+        pendingFile = null;
+        pendingId = "";
+        hidden.value = "";
+        showImage("", "");
+      });
+      this.dialog.addEventListener("close", () => {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+      }, { once: true });
+      this.hydrateImages(preview);
+    });
   }
   auditTable(rows) {
     return table(
@@ -1358,6 +1487,21 @@ export class WorkspaceUI {
       "验证并导入",
     );
   }
+  async importInventoryCsv() {
+    this.dialogForm(
+      "上传库存 CSV",
+      `<p>文件只需要两列：<code>sku</code> 和 <code>quantity</code>。上传数量会覆盖相同 SKU 的当前库存；商品图片可在库存记录中单独添加。</p><input id="inventoryCsvFile" name="inventoryCsvFile" type="file" accept=".csv,text/csv" required><p class="muted">文件上限 1 MB，最多 5000 行；quantity 必须是大于或等于零的整数。</p>`,
+      async (_values, form) => {
+        const file = form.querySelector("#inventoryCsvFile").files[0];
+        if (!file) throw new Error("请选择库存 CSV 文件。");
+        if (file.size > 1024 * 1024) throw new Error("库存 CSV 文件不能超过 1 MB。");
+        const rows = csvParse(await file.text());
+        const result = await this.store.importInventory(rows);
+        this.toast(`已更新 ${result.updated} 条库存记录，可到代打单刷新`);
+      },
+      "上传并覆盖库存",
+    );
+  }
   async action(action, id, el) {
     if (action === "retry-cloud") return this.connect();
     if (!this.ready) throw new Error("共享订单尚未加载，请稍后重试。");
@@ -1398,6 +1542,23 @@ export class WorkspaceUI {
         this.pageNumber = 1;
         this.selected.clear();
         this.render();
+        break;
+      case "proxy-stock-filter":
+        this.proxyStockFilter = id;
+        this.render();
+        break;
+      case "refresh-proxy-print":
+        this.confirm(
+          "刷新代打单",
+          "将重新核对所有缺货订单。库存已经补足的订单会转入有货，并立即扣减对应 SKU 数量；已在有货中的订单不会重复扣减。",
+          async () => {
+            const result = await this.store.refreshProxyPrint();
+            this.toast(result.moved
+              ? `刷新完成：${result.moved} 笔转为有货，共扣减 ${result.deducted} 件库存`
+              : `刷新完成：已核对 ${result.checked} 笔缺货订单，暂无订单转为有货`);
+          },
+          "确认刷新",
+        );
         break;
       case "prev-page":
         this.pageNumber = Math.max(1, this.pageNumber - 1);
@@ -1574,6 +1735,9 @@ export class WorkspaceUI {
       case "new-catalog":
         this.catalogForm(id);
         break;
+      case "new-subcategory":
+        this.catalogForm("craftCategories", "", { parentId: id });
+        break;
       case "edit-catalog": {
         const [key, rowId] = id.split(":");
         this.catalogForm(key, rowId);
@@ -1610,6 +1774,9 @@ export class WorkspaceUI {
         break;
       case "import-prices":
         await this.importPricesCsv();
+        break;
+      case "import-inventory":
+        await this.importInventoryCsv();
         break;
       case "view-file":
         await this.viewFile(id);

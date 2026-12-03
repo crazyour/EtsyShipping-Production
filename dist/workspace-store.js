@@ -9,6 +9,12 @@ export function orderFileIds(order) {
     ...(order.source?.imageChoices || []).map((image) => image.originalFileId),
   ].filter(Boolean))];
 }
+export function workspaceFileIds(data) {
+  return [...new Set([
+    ...(data.orders || []).flatMap(orderFileIds),
+    ...(data.inventory || []).map((row) => row.imageFileId),
+  ].filter(Boolean))];
+}
 export const ORDER_CURRENCIES = typeof Intl.supportedValuesOf === "function"
   ? Intl.supportedValuesOf("currency")
   : ["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", "NZD", "CHF", "HKD", "SGD"];
@@ -41,8 +47,11 @@ function syncPdfOrderNumbers(data) {
 }
 function syncOrderDefaults(data) {
   if (!data || typeof data !== "object") return;
+  if (!Array.isArray(data.inventory)) data.inventory = [];
   if (!Array.isArray(data.craftCategories))
-    data.craftCategories = [{ id: "CRAFT-UNCATEGORIZED", name: "未分类", notes: "旧订单及尚未归类的订单", enabled: true }];
+    data.craftCategories = [{ id: "CRAFT-UNCATEGORIZED", name: "未分类", parentId: "", notes: "旧订单及尚未归类的订单", enabled: true }];
+  for (const category of data.craftCategories)
+    if (!Object.hasOwn(category, "parentId")) category.parentId = "";
   for (const order of data.orders || []) {
     if (!Object.hasOwn(order, "stockStatus")) order.stockStatus = "有货";
     if (!String(order.craftCategory || "").trim()) order.craftCategory = "未分类";
@@ -60,6 +69,7 @@ export const catalogs = {
     singular: "工艺项目分类",
     fields: [
       field("name", "分类名称", "text", { required: true }),
+      field("parentId", "上级分类", "select", { options: [["", "无（一级分类）"]] }),
       field("notes", "分类说明", "textarea"),
     ],
   },
@@ -128,6 +138,14 @@ export const catalogs = {
       field("usage", "用途"),
       field("warehouse", "默认仓库"),
       field("notes", "电池 / 液体 / 磁性等说明", "textarea"),
+    ],
+  },
+  inventory: {
+    title: "库存",
+    singular: "库存记录",
+    fields: [
+      field("sku", "SKU", "text", { required: true }),
+      field("quantity", "库存数量", "number", { min: 0, required: true }),
     ],
   },
   templates: {
@@ -332,6 +350,7 @@ export function seedWorkspace() {
       {
         id: "CRAFT-UNCATEGORIZED",
         name: "未分类",
+        parentId: "",
         notes: "旧订单及尚未归类的订单",
         enabled: true,
       },
@@ -443,6 +462,12 @@ export function seedWorkspace() {
         enabled: true,
       },
     ],
+    inventory: [
+      { id: "INV-01", sku: "BM-01", quantity: 100, imageFileId: "", updatedAt: timestamp },
+      { id: "INV-02", sku: "NP-01", quantity: 100, imageFileId: "", updatedAt: timestamp },
+      { id: "INV-03", sku: "EK-01", quantity: 100, imageFileId: "", updatedAt: timestamp },
+      { id: "INV-04", sku: "LT-01", quantity: 100, imageFileId: "", updatedAt: timestamp },
+    ],
     templates: [
       {
         id: "TPL-01",
@@ -532,6 +557,22 @@ export class WorkspaceStore {
       )
         throw new Error("工作区包含无效或重复记录 ID。");
     }
+    const craftById = new Map(data.craftCategories.map((category) => [category.id, category]));
+    if (
+      data.craftCategories.some((category) => {
+        const parentId = category.parentId ?? "";
+        const parent = parentId ? craftById.get(parentId) : null;
+        return (
+          typeof category.name !== "string" ||
+          !category.name.trim() ||
+          typeof parentId !== "string" ||
+          parentId === category.id ||
+          (parentId && (!parent || parent.parentId))
+        );
+      }) ||
+      new Set(data.craftCategories.map((category) => category.name)).size !== data.craftCategories.length
+    )
+      throw new Error("工艺项目分类层级数据无效。");
     if (
       data.orders.some(
         (o) =>
@@ -543,10 +584,22 @@ export class WorkspaceStore {
           !o.craftCategory.trim() ||
           !data.craftCategories.some((category) => category.name === o.craftCategory) ||
           !ORDER_STATES.includes(o.status) ||
-          !STOCK_STATES.includes(o.stockStatus ?? "有货"),
+          !STOCK_STATES.includes(o.stockStatus ?? "有货") ||
+          (o.proxyPrintStatus !== undefined && !STOCK_STATES.includes(o.proxyPrintStatus)),
       )
     )
       throw new Error("工作区订单数据无效。");
+    if (
+      data.inventory.some((row) =>
+        typeof row.sku !== "string" ||
+        !row.sku.trim() ||
+        !Number.isInteger(Number(row.quantity)) ||
+        Number(row.quantity) < 0 ||
+        (row.imageFileId !== undefined && typeof row.imageFileId !== "string"),
+      ) ||
+      new Set(data.inventory.map((row) => row.sku)).size !== data.inventory.length
+    )
+      throw new Error("库存 SKU 或数量数据无效。");
     for (const order of data.orders) {
       if (order.items !== undefined && (!Array.isArray(order.items) || !order.items.length ||
           order.items.some((i) => !i || typeof i.title !== "string" || !i.title.trim() || !Number.isInteger(i.quantity) || i.quantity < 1) ||
@@ -764,8 +817,37 @@ export class WorkspaceStore {
       return order.processed;
     });
   }
+  reserveOrderInventory(data, order) {
+    const items = order.items?.length ? order.items : [{ sku: order.sku, quantity: order.quantity }];
+    const requirements = new Map();
+    let allSkusPresent = true;
+    for (const item of items) {
+      const sku = String(item.sku || "").trim();
+      if (!sku) { allSkusPresent = false; continue; }
+      requirements.set(sku, (requirements.get(sku) || 0) + Number(item.quantity));
+    }
+    const shortages = [];
+    if (!allSkusPresent) shortages.push("有商品未填写 SKU");
+    for (const [sku, quantity] of requirements) {
+      const inventory = data.inventory.find((row) => row.sku === sku);
+      if (!inventory) shortages.push(`${sku} 未建立库存`);
+      else if (Number(inventory.quantity) < quantity)
+        shortages.push(`${sku} 需要 ${quantity}，当前 ${inventory.quantity}`);
+    }
+    if (!requirements.size) shortages.push("订单没有可核对的 SKU");
+    const deductions = [];
+    if (!shortages.length) {
+      for (const [sku, quantity] of requirements) {
+        const inventory = data.inventory.find((row) => row.sku === sku);
+        inventory.quantity = Number(inventory.quantity) - quantity;
+        inventory.updatedAt = now();
+        deductions.push({ sku, quantity });
+      }
+    }
+    return { stockStatus: shortages.length ? "缺货" : "有货", deductions, shortages };
+  }
   createShipment(orderId, values) {
-    this.commit("创建演练物流单", orderId, (d) => {
+    return this.commit("创建演练物流单", orderId, (d) => {
       const o = d.orders.find((o) => o.id === orderId);
       const p = d.presets.find((p) => p.id === values.preset && p.enabled);
       if (!o || o.status !== "待选物流") throw new Error("请先完成订单复核。");
@@ -790,8 +872,10 @@ export class WorkspaceStore {
           .includes(o.country)
       )
         throw new Error("该物流方案不支持订单目的国。");
+      const shipmentId = uid("SHP");
+      const { stockStatus, deductions, shortages } = this.reserveOrderInventory(d, o);
       const shipment = {
-        id: uid("SHP"),
+        id: shipmentId,
         orderId,
         provider: p.provider,
         channel: p.channel,
@@ -821,7 +905,47 @@ export class WorkspaceStore {
         createdAt: now(),
       });
       o.status = "仓库处理中";
+      o.stockStatus = stockStatus;
+      o.proxyPrintStatus = stockStatus;
+      o.proxyPrintQueuedAt = now();
+      o.proxyPrintShipmentId = shipmentId;
+      if (deductions.length) o.inventoryReservation = { shipmentId, items: deductions };
+      else delete o.inventoryReservation;
+      if (shortages.length) o.proxyPrintShortages = shortages;
+      else delete o.proxyPrintShortages;
       o.updatedAt = now();
+      return { shipmentId, stockStatus, deductions, shortages };
+    });
+  }
+  refreshProxyPrint() {
+    return this.commit("刷新代打单", "缺货订单", (d) => {
+      const orders = d.orders
+        .filter((order) => !order.archived && order.proxyPrintStatus === "缺货")
+        .sort((a, b) => String(a.proxyPrintQueuedAt || "").localeCompare(String(b.proxyPrintQueuedAt || "")));
+      let moved = 0, deducted = 0;
+      for (const order of orders) {
+        const result = this.reserveOrderInventory(d, order);
+        order.proxyPrintShortages = result.shortages;
+        if (result.stockStatus !== "有货") continue;
+        const shipmentId = order.proxyPrintShipmentId || d.shipments.find((shipment) => shipment.orderId === order.id && shipment.status !== "已取消")?.id;
+        if (!shipmentId) {
+          for (const item of result.deductions) {
+            const inventory = d.inventory.find((row) => row.sku === item.sku);
+            inventory.quantity += item.quantity;
+          }
+          order.proxyPrintShortages = ["未找到有效物流单"];
+          continue;
+        }
+        order.stockStatus = "有货";
+        order.proxyPrintStatus = "有货";
+        order.proxyPrintShipmentId = shipmentId;
+        order.inventoryReservation = { shipmentId, items: result.deductions };
+        delete order.proxyPrintShortages;
+        order.updatedAt = now();
+        moved++;
+        deducted += result.deductions.reduce((sum, item) => sum + item.quantity, 0);
+      }
+      return { checked: orders.length, moved, deducted };
     });
   }
   cancelShipment(id, reason) {
@@ -845,6 +969,7 @@ export class WorkspaceStore {
           .filter((t) => t.shipmentId === id)
           .forEach((t) => (t.status = "已取消"));
         const o = d.orders.find((o) => o.id === s.orderId);
+        this.restoreInventoryReservation(d, o, id);
         o.status = "待选物流";
         o.updatedAt = now();
       },
@@ -930,6 +1055,15 @@ export class WorkspaceStore {
   saveCatalog(key, values, id) {
     const config = catalogs[key];
     if (!config) throw new Error("未知资料类型。");
+    if (key === "craftCategories")
+      values = { ...values, parentId: String(values.parentId || "") };
+    if (key === "inventory")
+      values = {
+        ...values,
+        sku: String(values.sku || "").trim(),
+        quantity: Number(values.quantity),
+        imageFileId: String(values.imageFileId || ""),
+      };
     for (const f of config.fields) {
       if (f.required && !String(values[f.key] ?? "").trim())
         throw new Error(`请填写${f.label}。`);
@@ -942,16 +1076,31 @@ export class WorkspaceStore {
       )
         throw new Error(`${f.label}数值无效。`);
     }
+    if (key === "inventory" && !Number.isInteger(values.quantity))
+      throw new Error("库存数量必须是大于或等于零的整数。");
     this.commit(
       id ? "编辑" + config.singular : "创建" + config.singular,
       id || values.name || values.code,
       (d) => {
         const row = d[key].find((r) => r.id === id);
-        const unique = values.code ? "code" : "name";
+        const unique = key === "inventory" ? "sku" : values.code ? "code" : "name";
         if (d[key].some((r) => r.id !== id && r[unique] === values[unique]))
           throw new Error(
-            `${config.singular}的${unique === "code" ? "代码" : "名称"}不能重复。`,
+            `${config.singular}的${unique === "code" ? "代码" : unique === "sku" ? "SKU" : "名称"}不能重复。`,
           );
+        if (key === "craftCategories") {
+          const parent = values.parentId
+            ? d.craftCategories.find((category) => category.id === values.parentId)
+            : null;
+          if (values.parentId && (!parent || parent.id === id))
+            throw new Error("请选择有效的上级分类。");
+          if (parent?.parentId)
+            throw new Error("工艺项目分类最多支持两级，不能在下级分类中继续创建分类。");
+          if (parent && !parent.enabled)
+            throw new Error("上级分类已停用，请先启用后再创建下级分类。");
+          if (values.parentId && id && d.craftCategories.some((category) => category.parentId === id))
+            throw new Error("已有下级分类的分类不能改为下级分类。");
+        }
         if (
           row &&
           ((key === "stores" &&
@@ -965,7 +1114,10 @@ export class WorkspaceStore {
               d.orders.some((o) => o.sku === row.code)) ||
             (key === "craftCategories" &&
               row.name !== values.name &&
-              d.orders.some((o) => o.craftCategory === row.name)))
+              d.orders.some((o) => o.craftCategory === row.name)) ||
+            (key === "inventory" &&
+              row.sku !== values.sku &&
+              d.orders.some((o) => o.inventoryReservation?.items?.some((item) => item.sku === row.sku))))
         )
           throw new Error(
             "该标识已被业务引用，请保留原名称或代码；可停用后创建新资料。",
@@ -987,9 +1139,15 @@ export class WorkspaceStore {
     this.commit("切换资料启用状态", id, (d) => {
       const row = d[key]?.find((r) => r.id === id);
       if (!row) throw new Error("资料不存在。");
-      if (key === "craftCategories" && row.enabled &&
-          d.craftCategories.filter((category) => category.enabled).length <= 1)
-        throw new Error("至少保留一个启用的工艺项目分类。");
+      if (key === "craftCategories") {
+        if (row.enabled && d.craftCategories.filter((category) => category.enabled).length <= 1)
+          throw new Error("至少保留一个启用的工艺项目分类。");
+        if (row.enabled && d.craftCategories.some((category) => category.parentId === row.id && category.enabled))
+          throw new Error("请先停用该分类下仍在启用的下级分类。");
+        const parent = row.parentId && d.craftCategories.find((category) => category.id === row.parentId);
+        if (!row.enabled && parent && !parent.enabled)
+          throw new Error("请先启用上级分类，再启用该下级分类。");
+      }
       row.enabled = !row.enabled;
     });
   }
@@ -1007,16 +1165,55 @@ export class WorkspaceStore {
     for (const row of rows) sandbox.saveCatalog("prices", row);
     this.commit("批量 CSV 导入", `${rows.length} 条价格`, (d) => { d.prices = sandbox.data.prices; });
   }
+  importInventory(rows) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 5000)
+      throw new Error("请上传 1–5000 行库存记录。");
+    const normalized = rows.map((row, index) => {
+      const sku = String(row.sku ?? row.SKU ?? "").trim();
+      const quantity = Number(row.quantity ?? row["数量"] ?? "");
+      if (!sku || sku.length > 2000)
+        throw new Error(`第 ${index + 1} 行 SKU 为空或过长。`);
+      if (!Number.isInteger(quantity) || quantity < 0)
+        throw new Error(`第 ${index + 1} 行库存数量必须是大于或等于零的整数。`);
+      return { sku, quantity };
+    });
+    if (new Set(normalized.map((row) => row.sku)).size !== normalized.length)
+      throw new Error("上传文件中存在重复 SKU，请合并后重新上传。");
+    return this.commit("上传库存", `${normalized.length} 条库存`, (d) => {
+      for (const values of normalized) {
+        const row = d.inventory.find((item) => item.sku === values.sku);
+        if (row) Object.assign(row, values, { updatedAt: now() });
+        else d.inventory.push({ id: uid("INV"), ...values, imageFileId: "", updatedAt: now() });
+      }
+      return { updated: normalized.length };
+    });
+  }
+  restoreInventoryReservation(d, order, shipmentId) {
+    const reservation = order?.inventoryReservation;
+    if (!order || (shipmentId && order.proxyPrintShipmentId && order.proxyPrintShipmentId !== shipmentId)) return;
+    if (reservation && (!shipmentId || reservation.shipmentId === shipmentId)) {
+      for (const item of reservation.items || []) {
+        const inventory = d.inventory.find((row) => row.sku === item.sku);
+        if (inventory) inventory.quantity = Number(inventory.quantity) + Number(item.quantity);
+      }
+    }
+    delete order.inventoryReservation;
+    delete order.proxyPrintStatus;
+    delete order.proxyPrintQueuedAt;
+    delete order.proxyPrintShipmentId;
+    delete order.proxyPrintShortages;
+  }
   deleteOrder(id) {
     return this.commit("删除订单", id, (d) => {
       const order = d.orders.find((o) => o.id === id);
       if (!order) throw new Error("订单不存在或已经删除。");
+      this.restoreInventoryReservation(d, order);
       const shipmentIds = new Set(d.shipments.filter((s) => s.orderId === id).map((s) => s.id));
       d.orders = d.orders.filter((o) => o.id !== id);
       d.shipments = d.shipments.filter((s) => s.orderId !== id);
       for (const key of ["tasks", "returns"])
         d[key] = d[key].filter((row) => row.orderId !== id && !shipmentIds.has(row.shipmentId));
-      const retainedFiles = new Set(d.orders.flatMap(orderFileIds));
+      const retainedFiles = new Set(workspaceFileIds(d));
       return { order, unusedFileIds: orderFileIds(order).filter((fileId) => !retainedFiles.has(fileId)) };
     });
   }

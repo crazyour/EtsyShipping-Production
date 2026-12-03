@@ -72,6 +72,10 @@ try {
   await fill({ name: "浏览器雕刻工艺", notes: "浏览器回归测试分类" });
   await submit();
   assert.match(await page.locator("#pageContent").innerText(), /浏览器雕刻工艺/);
+  await page.locator("tr", { hasText: "浏览器雕刻工艺" }).locator('[data-action="new-subcategory"]').click();
+  await fill({ name: "浏览器精细雕刻", notes: "管理员创建的下级分类" });
+  await submit();
+  assert.match(await page.locator("#pageContent").innerText(), /浏览器精细雕刻/);
   await navigate("upload");
   await action("pdf-manual");
   await fill({
@@ -84,7 +88,7 @@ try {
     amount: 24,
     weight: 180,
   });
-  await page.locator("#field-craftCategory").selectOption("浏览器雕刻工艺");
+  await page.locator("#field-craftCategory").selectOption("浏览器精细雕刻");
   await page.locator("#field-stockStatus").selectOption("有货");
   const firstItem = page.locator(".order-item-editor").first();
   await firstItem.locator('[data-item-field="title"]').fill("Browser test bookmark");
@@ -101,6 +105,7 @@ try {
   const secondItem = page.locator(".order-item-editor").nth(1);
   await secondItem.locator('[data-item-field="title"]').fill("Second product");
   await secondItem.locator('[data-item-field="quantity"]').fill("1");
+  await secondItem.locator('[data-item-field="sku"]').fill("BM-01");
   await submit();
   const savedManualOrder = await page.evaluate(
     () =>
@@ -110,23 +115,41 @@ try {
   );
   const orderId = savedManualOrder.id;
   assert.equal(savedManualOrder.items.length, 2);
-  assert.equal(savedManualOrder.craftCategory, "浏览器雕刻工艺");
+  assert.equal(savedManualOrder.craftCategory, "浏览器精细雕刻");
   assert.equal(savedManualOrder.stockStatus, "有货");
   assert.match(savedManualOrder.items[0].imageFileId, /^IMG-/);
   await navigate("proxyPrint");
-  assert.match(await page.locator('.proxy-stock-column[data-stock="有货"]').innerText(), /BROWSER-TEST/);
-  assert.doesNotMatch(await page.locator('.proxy-stock-column[data-stock="缺货"]').innerText(), /BROWSER-TEST/);
-  await page.screenshot({ path: "test-output/proxy-print-desktop.png", fullPage: true });
+  assert.doesNotMatch(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
   await navigate("orders");
+  assert.equal(await page.locator('[data-action="craft-filter"][data-id="浏览器精细雕刻"]').count(), 1);
+  await action("craft-filter", "浏览器雕刻工艺");
+  assert.match(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
   await action("order", orderId);
   await page.locator("#review-sku-0").fill("BM-01");
   await page.locator('[name="reviewed"]').check();
   await submit();
   await navigate("shipping");
   await action("select", orderId);
+  const inventoryBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory.find((row) => row.sku === "BM-01").quantity);
   await action("shipping-draft", orderId);
   await page.locator("#workForm input[type=checkbox]").check();
   await submit();
+  const prepared = await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("etsyshipping.workspace.v1"));
+    return { order: data.orders.find((row) => row.id === id), quantity: data.inventory.find((row) => row.sku === "BM-01").quantity };
+  }, orderId);
+  assert.equal(prepared.order.proxyPrintStatus, "有货");
+  assert.equal(prepared.quantity, inventoryBefore - 3);
+  await navigate("proxyPrint");
+  assert.match(await page.locator(".proxy-print-orders").innerText(), /BROWSER-TEST/);
+  await action("proxy-stock-filter", "缺货");
+  assert.doesNotMatch(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
+  await action("proxy-stock-filter", "有货");
+  assert.match(await page.locator(".proxy-print-orders").innerText(), /BROWSER-TEST/);
+  await action("refresh-proxy-print");
+  assert.match(await page.locator("#workDialog").innerText(), /不会重复扣减/);
+  await submit();
+  await page.screenshot({ path: "test-output/proxy-print-desktop.png", fullPage: true });
   const taskId = await page.evaluate(
     (id) =>
       JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).tasks.find(
@@ -178,6 +201,7 @@ try {
     "stores",
     "warehouses",
     "presets",
+    "inventory",
     "skus",
     "templates",
     "prices",
@@ -190,6 +214,29 @@ try {
       () => !document.querySelector("#workDialog").open,
     );
   }
+  await action("catalog", "inventory");
+  await action("new-catalog", "inventory");
+  await fill({ sku: "BROWSER-INV", quantity: 7 });
+  await page.locator("#inventoryImageUpload").setInputFiles({
+    name: "inventory.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zt9sAAAAASUVORK5CYII=", "base64"),
+  });
+  assert.equal(await page.locator(".inventory-image-preview img").count(), 1);
+  await submit();
+  assert.match(await page.locator("#pageContent").innerText(), /BROWSER-INV/);
+  await action("import-inventory");
+  await page.locator("#inventoryCsvFile").setInputFiles({
+    name: "inventory.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("sku,quantity\nBROWSER-INV,9\nCSV-ONLY,4\n"),
+  });
+  await submit();
+  const importedInventory = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory);
+  assert.equal(importedInventory.find((row) => row.sku === "BROWSER-INV").quantity, 9);
+  assert.equal(importedInventory.find((row) => row.sku === "CSV-ONLY").quantity, 4);
+  assert.ok(await page.getByRole("button", { name: "更新库存", exact: true }).count() >= 1);
+  await page.screenshot({ path: "test-output/inventory-desktop.png", fullPage: true });
   await action("catalog", "stores");
   await action("new-catalog", "stores");
   await fill({ code: "QA", name: "Browser Test Store", owner: "admin" });

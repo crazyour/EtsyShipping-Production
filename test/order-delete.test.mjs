@@ -24,6 +24,7 @@ test("deleting a shipped order removes its related records, preserves other data
   const reloaded = new WorkspaceStore(storage);
   for (const key of ["orders", "shipments", "tasks", "returns", "skus", "warehouses"])
     assert.deepEqual(reloaded.data[key], before[key]);
+  assert.deepEqual(reloaded.data.inventory.map(({ sku, quantity }) => ({ sku, quantity })), before.inventory.map(({ sku, quantity }) => ({ sku, quantity })));
   assert.equal(reloaded.data.audit[0].action, "删除订单");
   assert.equal(reloaded.data.audit[0].target, id);
   assert.doesNotThrow(() => reloaded.saveOrder(draft("DELETE-TEST")));
