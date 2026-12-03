@@ -4,7 +4,7 @@ import { WorkspaceStore, csvEncode, csvParse } from "../dist/workspace-store.js"
 import { draftFromExtraction, orderItems, PdfImportUI } from "../dist/pdf-import.js";
 const memory = () => ({ value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } });
 const extracted = () => ({ externalId: "PDF-TEST", store: "Test Shop", recipient: "Example Buyer", country: "US", city: "Denver",
-  postal: "80237-1132", state: "Colorado", address: "100 Example Street", amount: 91.93, currency: "USD", stockStatus: "有货", isGift: true,
+  postal: "80237-1132", state: "Colorado", address: "100 Example Street", amount: 91.93, currency: "USD", isGift: true,
   items: [{ title: "Door bells", sku: "LD-443-6-bells", variation: "Gold", quantity: 4, unitPrice: 14.99, sourcePage: 1, imageId: "pic1" },
           { title: "Temple bells", sku: "LD-389- ring bells", variation: null, quantity: 3, unitPrice: 14.99, sourcePage: 1, imageId: "pic2" }] });
 const source = { fileId: "PDF-001", name: "example.pdf", sha256: "sample-hash", text: "original text", orderCount: 1 };
@@ -29,6 +29,7 @@ test("PDF upload requires an existing category and keeps it with the upload job"
 test("PDF import preserves all items, original SKUs, images and source across save/edit/reload", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const draft = draftFromExtraction(extracted(), source, { pic1: "IMG-1", pic2: "IMG-2" });
+  assert.equal(draft.stockStatus, "缺货", "PDF review defaults inventory status to out of stock");
   const id = store.saveOrder(draft);
   let saved = store.data.orders.find((o) => o.id === id);
   assert.equal(saved.number, "ETSY-PDF-TEST");
@@ -46,6 +47,18 @@ test("PDF import preserves all items, original SKUs, images and source across sa
   saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
   assert.equal(saved.items.length, 2);
   assert.equal(saved.city, "New City");
+});
+test("PDF review marks the order in stock only when every SKU has sufficient inventory", () => {
+  const inventory = [
+    { sku: "LD-443-6-bells", quantity: 4 },
+    { sku: "LD-389- ring bells", quantity: 3 },
+  ];
+  const available = draftFromExtraction(extracted(), source, {}, [], inventory);
+  assert.equal(available.stockStatus, "有货");
+  assert.deepEqual(inventory.map((row) => row.quantity), [4, 3], "opening PDF review does not deduct inventory");
+  assert.equal(draftFromExtraction(extracted(), source, {}, [], inventory.map((row) => ({ ...row, quantity: row.quantity - 1 }))).stockStatus, "缺货");
+  assert.equal(draftFromExtraction({ ...extracted(), items: [...extracted().items, { ...extracted().items[0], quantity: 1 }] }, source, {}, [], inventory).stockStatus, "缺货", "repeated SKUs use the combined quantity");
+  assert.equal(draftFromExtraction({ ...extracted(), items: [{ ...extracted().items[0], sku: "" }] }, source, {}, [], inventory).stockStatus, "缺货");
 });
 test("overwriting a duplicate PDF order keeps its internal ID and replaces its data", () => {
   const storage = memory(), store = new WorkspaceStore(storage);

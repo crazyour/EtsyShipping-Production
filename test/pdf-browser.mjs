@@ -82,6 +82,7 @@ try {
   assert.match(await page.locator(".pdf-order-card").innerText(), /2 种商品 · 7 件/);
   await page.screenshot({ path: "test-output/pdf-extracted-desktop.png", fullPage: true });
   await page.locator('[data-action="pdf-review"]').click();
+  assert.equal(await page.locator("#field-stockStatus").inputValue(), "缺货", "PDF review defaults inventory status to out of stock");
   await page.locator(".order-item-editor").first().waitFor();
   assert.equal(await page.locator("#field-craftCategory").inputValue(), "未分类");
   assert.equal(await page.locator(".order-item-editor").count(), 2);
@@ -94,7 +95,6 @@ try {
   assert.equal(await page.locator("#field-store").inputValue(), "Test Shop");
   assert.equal(await page.locator("#field-state").inputValue(), "Colorado");
   await page.locator("#field-craftCategory").selectOption("未分类");
-  await page.locator("#field-stockStatus").selectOption("缺货");
   await page.locator("#field-address2").fill("Unit 20");
   const giftField = page.getByLabel("Gift message（礼品留言，可选）", { exact: true });
   assert.equal(await giftField.inputValue(), "", "PDF without gift text still shows the field");

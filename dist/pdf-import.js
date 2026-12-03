@@ -12,7 +12,22 @@ export function orderItems(order) {
     variation: order.variation || "", customization: order.customization || "", quantity: order.quantity, unitPrice: null }];
 }
 
-export function draftFromExtraction(order, source, imageFiles, skuCatalog = []) {
+function inventoryStatus(items, inventory = []) {
+  const requirements = new Map();
+  for (const item of items) {
+    const sku = String(item.sku || "").trim();
+    const quantity = Number(item.quantity);
+    if (!sku || !Number.isInteger(quantity) || quantity <= 0) return "缺货";
+    requirements.set(sku, (requirements.get(sku) || 0) + quantity);
+  }
+  if (!requirements.size) return "缺货";
+  return [...requirements].every(([sku, quantity]) => {
+    const record = inventory.find((row) => row.sku === sku);
+    return record && Number(record.quantity) >= quantity;
+  }) ? "有货" : "缺货";
+}
+
+export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], inventory = []) {
   const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
     quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "", customization: item.customization || "",
     imageFileId: imageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
@@ -21,7 +36,7 @@ export function draftFromExtraction(order, source, imageFiles, skuCatalog = []) 
     const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
     if (matches.length === 1) item.sku = matches[0].code;
   }
-  return { ...order, stockStatus: order.stockStatus || "", items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
+  return { ...order, stockStatus: inventoryStatus(items, inventory), items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
     quantity: items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0), weight: 0,
     notes: order.notes || "", sourceType: "pdf", synthetic: false, source,
     attachments: [{ id: source.fileId, name: source.name, kind: "订单 PDF" },
@@ -232,7 +247,7 @@ export class PdfImportUI {
         attempts: job.result.attempts, text: job.result.sourceText,
         issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
         imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id] })).filter((i) => i.fileId) };
-      const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus);
+      const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus, this.ui.data.inventory || []);
       if (job.craftCategory) draft.craftCategory = job.craftCategory;
       if (job.duplicateOverrides?.has(index)) draft.allowDuplicateOrderNumber = true;
       if (generation !== this.generation) return;
