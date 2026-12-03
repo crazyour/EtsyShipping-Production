@@ -23,6 +23,7 @@ export const pages = {
   orders: "全部订单",
   shipping: "待选择物流",
   proxyPrint: "代打单",
+  inventory: "库存",
   warehouse: "仓库与打印",
   returns: "Etsy 人工回填",
   tracking: "物流状态",
@@ -64,6 +65,7 @@ const itemVariationValue = (variation, labels) => {
 const btn = (label, action, id = "", primary = false) =>
   `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
+const deleteInventoryButton = (row) => `<button type="button" class="action-button danger" data-action="delete-inventory" data-id="${esc(row.id)}" aria-label="删除库存 ${esc(row.sku)}">删除</button>`;
 const empty = (
   message = "没有符合条件的记录",
   detail = "调整筛选条件，或使用上方按钮创建记录。",
@@ -319,6 +321,7 @@ export class WorkspaceUI {
       orders: () => this.orders(),
       shipping: () => this.shipping(),
       proxyPrint: () => this.proxyPrint(),
+      inventory: () => this.inventoryPage(),
       warehouse: () => this.warehouse(),
       returns: () => this.returns(),
       tracking: () => this.tracking(),
@@ -1277,11 +1280,14 @@ export class WorkspaceUI {
     return (
       this.heading("业务设置") +
       this.catalogTabs(
-        ["craftCategories", "stores", "warehouses", "presets", "inventory", "skus", "templates", "prices"],
+        ["craftCategories", "stores", "warehouses", "presets", "skus", "templates", "prices"],
         key,
       ) +
       this.catalog(key)
     );
+  }
+  inventoryPage() {
+    return this.heading("库存") + this.catalog("inventory");
   }
   catalogTabs(keys, selected) {
     return `<nav class="subtabs" aria-label="资料分类">${keys.map((key) => `<button data-action="catalog" data-id="${key}" class="${selected === key ? "active" : ""}" aria-current="${selected === key ? "page" : "false"}">${esc(catalogs[key].title)}</button>`).join("")}</nav>`;
@@ -1309,12 +1315,11 @@ export class WorkspaceUI {
           [...fs.map((f) => esc(f.label)), ...(inventory ? [] : ["状态"]), "操作"],
           rows.map(
             (r) =>
-              `<tr>${fs.map((f) => `<td>${catalogCell(r, f)}</td>`).join("")}${inventory ? "" : `<td>${tag(r.enabled ? "启用" : "停用")}</td>`}<td><div class="row-actions">${key === "craftCategories" && !r.parentId && r.enabled ? btn("新建下级分类", "new-subcategory", r.id) : ""}${btn(inventory ? "更新库存" : "编辑", "edit-catalog", key + ":" + r.id)}${inventory ? "" : btn(r.enabled ? "停用" : "启用", "toggle-catalog", key + ":" + r.id)}${key === "templates" ? btn("预览", "template-preview", r.id) : ""}</div></td></tr>`,
+              `<tr>${fs.map((f) => `<td>${catalogCell(r, f)}</td>`).join("")}${inventory ? "" : `<td>${tag(r.enabled ? "启用" : "停用")}</td>`}<td><div class="row-actions">${key === "craftCategories" && !r.parentId && r.enabled ? btn("新建下级分类", "new-subcategory", r.id) : ""}${btn(inventory ? "更新库存" : "编辑", "edit-catalog", key + ":" + r.id)}${inventory ? deleteInventoryButton(r) : btn(r.enabled ? "停用" : "启用", "toggle-catalog", key + ":" + r.id)}${key === "templates" ? btn("预览", "template-preview", r.id) : ""}</div></td></tr>`,
           ),
         ),
       btn("导出 CSV", "export-catalog", key) +
         (key === "prices" ? btn("导入价格", "import-prices") : "") +
-        (inventory ? btn("上传库存", "import-inventory") : "") +
         btn("新建" + cfg.singular, "new-catalog", key, true),
     );
   }
@@ -1485,21 +1490,6 @@ export class WorkspaceUI {
         this.toast(`已导入 ${rows.length} 条记录`);
       },
       "验证并导入",
-    );
-  }
-  async importInventoryCsv() {
-    this.dialogForm(
-      "上传库存 CSV",
-      `<p>文件只需要两列：<code>sku</code> 和 <code>quantity</code>。上传数量会覆盖相同 SKU 的当前库存；商品图片可在库存记录中单独添加。</p><input id="inventoryCsvFile" name="inventoryCsvFile" type="file" accept=".csv,text/csv" required><p class="muted">文件上限 1 MB，最多 5000 行；quantity 必须是大于或等于零的整数。</p>`,
-      async (_values, form) => {
-        const file = form.querySelector("#inventoryCsvFile").files[0];
-        if (!file) throw new Error("请选择库存 CSV 文件。");
-        if (file.size > 1024 * 1024) throw new Error("库存 CSV 文件不能超过 1 MB。");
-        const rows = csvParse(await file.text());
-        const result = await this.store.importInventory(rows);
-        this.toast(`已更新 ${result.updated} 条库存记录，可到代打单刷新`);
-      },
-      "上传并覆盖库存",
     );
   }
   async action(action, id, el) {
@@ -1746,6 +1736,28 @@ export class WorkspaceUI {
         this.catalogForm(key, rowId);
         break;
       }
+      case "delete-inventory": {
+        const row = this.data.inventory.find((item) => item.id === id);
+        if (!row) throw new Error("库存记录不存在或已经删除。");
+        this.confirm(
+          "删除库存记录",
+          `确定删除 SKU ${row.sku} 的库存记录吗？关联的商品图片也会一并删除，此操作无法撤销。`,
+          async () => {
+            const result = await this.store.deleteInventory(id);
+            if (result.imageFileId) await this.fileDb("delete", result.imageFileId);
+            this.toast(`库存 ${result.sku} 已删除`);
+          },
+          "确认删除",
+        );
+        queueMicrotask(() => {
+          const confirm = this.dialog.querySelector('[type="submit"]');
+          confirm?.classList.remove("primary");
+          confirm?.classList.add("danger");
+          const cancel = this.dialog.querySelector(".dialog-footer [data-close]");
+          if (cancel) { cancel.textContent = "取消"; cancel.focus(); }
+        });
+        break;
+      }
       case "toggle-catalog": {
         const [key, rowId] = id.split(":");
         this.confirm(
@@ -1777,9 +1789,6 @@ export class WorkspaceUI {
         break;
       case "import-prices":
         await this.importPricesCsv();
-        break;
-      case "import-inventory":
-        await this.importInventoryCsv();
         break;
       case "view-file":
         await this.viewFile(id);

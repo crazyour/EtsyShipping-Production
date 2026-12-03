@@ -55,6 +55,7 @@ try {
     "orders",
     "shipping",
     "proxyPrint",
+    "inventory",
     "warehouse",
     "returns",
     "tracking",
@@ -206,7 +207,6 @@ try {
     "stores",
     "warehouses",
     "presets",
-    "inventory",
     "skus",
     "templates",
     "prices",
@@ -219,7 +219,7 @@ try {
       () => !document.querySelector("#workDialog").open,
     );
   }
-  await action("catalog", "inventory");
+  await navigate("inventory");
   await action("new-catalog", "inventory");
   await fill({ sku: "BROWSER-INV", quantity: 7 });
   await page.locator("#inventoryImageUpload").setInputFiles({
@@ -230,18 +230,19 @@ try {
   assert.equal(await page.locator(".inventory-image-preview img").count(), 1);
   await submit();
   assert.match(await page.locator("#pageContent").innerText(), /BROWSER-INV/);
-  await action("import-inventory");
-  await page.locator("#inventoryCsvFile").setInputFiles({
-    name: "inventory.csv",
-    mimeType: "text/csv",
-    buffer: Buffer.from("sku,quantity\nBROWSER-INV,9\nCSV-ONLY,4\n"),
-  });
-  await submit();
-  const importedInventory = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory);
-  assert.equal(importedInventory.find((row) => row.sku === "BROWSER-INV").quantity, 9);
-  assert.equal(importedInventory.find((row) => row.sku === "CSV-ONLY").quantity, 4);
+  assert.equal(await page.locator('[data-action="import-inventory"]').count(), 0);
+  const browserInventory = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory);
+  const browserInventoryId = browserInventory.find((row) => row.sku === "BROWSER-INV").id;
+  assert.equal(browserInventory.find((row) => row.sku === "BROWSER-INV").quantity, 7);
   assert.ok(await page.getByRole("button", { name: "更新库存", exact: true }).count() >= 1);
   await page.screenshot({ path: "test-output/inventory-desktop.png", fullPage: true });
+  await action("delete-inventory", browserInventoryId);
+  assert.match(await page.locator("#workDialog").innerText(), /BROWSER-INV/);
+  await submit();
+  const inventoryAfterDelete = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory);
+  assert.equal(inventoryAfterDelete.some((row) => row.sku === "BROWSER-INV"), false);
+  assert.doesNotMatch(await page.locator("#pageContent").innerText(), /BROWSER-INV/);
+  await navigate("master");
   await action("catalog", "stores");
   await action("new-catalog", "stores");
   await fill({ code: "QA", name: "Browser Test Store", owner: "admin" });

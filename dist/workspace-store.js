@@ -1165,29 +1165,6 @@ export class WorkspaceStore {
     for (const row of rows) sandbox.saveCatalog("prices", row);
     this.commit("批量 CSV 导入", `${rows.length} 条价格`, (d) => { d.prices = sandbox.data.prices; });
   }
-  importInventory(rows) {
-    if (!Array.isArray(rows) || !rows.length || rows.length > 5000)
-      throw new Error("请上传 1–5000 行库存记录。");
-    const normalized = rows.map((row, index) => {
-      const sku = String(row.sku ?? row.SKU ?? "").trim();
-      const quantity = Number(row.quantity ?? row["数量"] ?? "");
-      if (!sku || sku.length > 2000)
-        throw new Error(`第 ${index + 1} 行 SKU 为空或过长。`);
-      if (!Number.isInteger(quantity) || quantity < 0)
-        throw new Error(`第 ${index + 1} 行库存数量必须是大于或等于零的整数。`);
-      return { sku, quantity };
-    });
-    if (new Set(normalized.map((row) => row.sku)).size !== normalized.length)
-      throw new Error("上传文件中存在重复 SKU，请合并后重新上传。");
-    return this.commit("上传库存", `${normalized.length} 条库存`, (d) => {
-      for (const values of normalized) {
-        const row = d.inventory.find((item) => item.sku === values.sku);
-        if (row) Object.assign(row, values, { updatedAt: now() });
-        else d.inventory.push({ id: uid("INV"), ...values, imageFileId: "", updatedAt: now() });
-      }
-      return { updated: normalized.length };
-    });
-  }
   restoreInventoryReservation(d, order, shipmentId) {
     const reservation = order?.inventoryReservation;
     if (!order || (shipmentId && order.proxyPrintShipmentId && order.proxyPrintShipmentId !== shipmentId)) return;
@@ -1202,6 +1179,17 @@ export class WorkspaceStore {
     delete order.proxyPrintQueuedAt;
     delete order.proxyPrintShipmentId;
     delete order.proxyPrintShortages;
+  }
+  deleteInventory(id) {
+    return this.commit("删除库存记录", id, (d) => {
+      const row = d.inventory.find((item) => item.id === id);
+      if (!row) throw new Error("库存记录不存在或已经删除。");
+      if (d.orders.some((order) =>
+        order.inventoryReservation?.items?.some((item) => item.sku === row.sku)))
+        throw new Error("该 SKU 已被有货订单占用，不能删除。请先取消相关物流单，或保留该库存记录。");
+      d.inventory = d.inventory.filter((item) => item.id !== id);
+      return { sku: row.sku, imageFileId: row.imageFileId || "" };
+    });
   }
   deleteOrder(id) {
     return this.commit("删除订单", id, (d) => {

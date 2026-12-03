@@ -71,15 +71,16 @@ test("files are immutable, missing attachments prevent saves, and shared files a
   await service.mutate(operation("deleteOrder", [b.result], 3), "admin");
   await assert.rejects(service.getFile("PDF-test"), { status: 404 });
 });
-test("optional inventory images remain attached to inventory records", async () => {
+test("optional inventory images remain attached and are removed with inventory records", async () => {
   const fixture = sharedFixture(), { service } = fixture;
   await service.putFile(png());
   const inventory = (await service.read()).data.inventory.find((row) => row.sku === "BM-01");
   await service.mutate(operation("saveCatalog", ["inventory", { sku: inventory.sku, quantity: inventory.quantity, imageFileId: "INVIMG-test" }, inventory.id]), "admin");
   assert.equal(fixture.expires.has(`${workspacePrefix()}:file:INVIMG-test`), false);
   assert.equal((await service.getFile("INVIMG-test")).name, "inventory.png");
-  await service.mutate(operation("saveCatalog", ["inventory", { sku: inventory.sku, quantity: inventory.quantity, imageFileId: "" }, inventory.id], 1), "admin");
+  await service.mutate(operation("deleteInventory", [inventory.id], 1), "admin");
   await assert.rejects(service.getFile("INVIMG-test"), { status: 404 });
+  assert.equal((await service.read()).data.inventory.some((row) => row.id === inventory.id), false);
 });
 test("legacy migration merges independent browsers, skips examples, remaps IDs and never resurrects deletions", async () => {
   const { service } = sharedFixture(), legacyA = memoryStore(seedWorkspace(), "admin"), legacyB = memoryStore(seedWorkspace(), "admin");

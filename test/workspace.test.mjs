@@ -137,8 +137,7 @@ test("preparing shipment queues proxy printing and atomically deducts SKU invent
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 5);
   assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, undefined);
 
-  store.importInventory([{ sku: "BM-01", quantity: "1" }, { sku: "NEW-SKU", quantity: "7" }]);
-  assert.equal(store.data.inventory.find((row) => row.sku === "NEW-SKU").quantity, 7);
+  store.saveCatalog("inventory", { sku: "BM-01", quantity: 1, imageFileId: inventory.imageFileId }, inventory.id);
   const shortageId = store.saveOrder({ ...order, externalId: "INVENTORY-SHORT" });
   store.review(shortageId, "BM-01");
   const shortage = store.createShipment(shortageId, { preset: "P-01", warehouse: "东京仓", weight: 180 });
@@ -154,8 +153,15 @@ test("preparing shipment queues proxy printing and atomically deducts SKU invent
   assert.equal(store.data.orders.find((row) => row.id === shortageId).proxyPrintStatus, "有货");
   assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3, "refresh does not deduct available orders twice");
-  assert.throws(() => store.importInventory([{ sku: "BAD", quantity: "1.5" }]), /整数/);
-  assert.throws(() => store.importInventory([{ sku: "DUP", quantity: 1 }, { sku: "DUP", quantity: 2 }]), /重复 SKU/);
+  assert.throws(() => store.deleteInventory(bmInventory.id), /有货订单占用/);
+});
+test("inventory records can be deleted unless reserved by an in-stock order", () => {
+  const store = new WorkspaceStore(memory());
+  store.saveCatalog("inventory", { sku: "DELETE-ME", quantity: 7, imageFileId: "INVIMG-delete" });
+  const row = store.data.inventory.find((item) => item.sku === "DELETE-ME");
+  assert.deepEqual(store.deleteInventory(row.id), { sku: "DELETE-ME", imageFileId: "INVIMG-delete" });
+  assert.equal(store.data.inventory.some((item) => item.id === row.id), false);
+  assert.throws(() => store.deleteInventory(row.id), /不存在/);
 });
 test("duplicate orders, negative values and invalid countries are rejected", () => {
   const s = new WorkspaceStore(memory());
