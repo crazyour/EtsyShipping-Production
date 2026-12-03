@@ -576,7 +576,7 @@ export class WorkspaceUI {
         const isActive = this.craftFilter === child.name;
         return `<button type="button" data-action="craft-filter" data-id="${esc(child.name)}" class="craft-subcategory${isActive ? " active" : ""}" aria-pressed="${isActive}"><span>${esc(child.name)}</span><b>${exactOrders.length}</b></button>`;
       }).join("")}</div>` : ""}</div>`;
-    }).join("")}</aside>`;
+    }).join("")}<button type="button" class="craft-add-category" data-action="new-craft-category" aria-label="添加工艺项目类别"><span aria-hidden="true">＋</span><span>添加类别</span></button></aside>`;
   }
   orders() {
     const activeOrders = this.data.orders.filter((order) => !order.archived);
@@ -1542,6 +1542,9 @@ export class WorkspaceUI {
         this.pageNumber = 1;
         this.selected.clear();
         this.render();
+        break;
+      case "new-craft-category":
+        this.catalogForm("craftCategories");
         break;
       case "proxy-stock-filter":
         this.proxyStockFilter = id;
