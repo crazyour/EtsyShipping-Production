@@ -1287,7 +1287,25 @@ export class WorkspaceUI {
     );
   }
   inventoryPage() {
-    return this.heading("库存") + this.catalog("inventory");
+    const rows = this.data.inventory;
+    const records = rows.length
+      ? `<div class="inventory-record-list">${rows.map((row) => `
+          <article class="inventory-record">
+            <div class="inventory-record-image">${row.imageFileId
+              ? `<img data-image-file="${esc(row.imageFileId)}" alt="SKU ${esc(row.sku)} 的商品图片">`
+              : "<span>无图片</span>"}</div>
+            <dl class="inventory-record-data">
+              <div><dt>SKU</dt><dd>${esc(row.sku)}</dd></div>
+              <div><dt>库存数量</dt><dd>${esc(row.quantity)}</dd></div>
+            </dl>
+            <div class="inventory-record-actions">
+              ${btn("修改", "edit-catalog", `inventory:${row.id}`)}
+              ${deleteInventoryButton(row)}
+            </div>
+          </article>`).join("")}</div>`
+      : empty("还没有库存记录", "点击“上传库存”，逐条填写 SKU、库存数量和可选图片。");
+    return this.heading("库存", btn("上传库存", "new-catalog", "inventory", true)) +
+      this.panel("库存记录", records);
   }
   catalogTabs(keys, selected) {
     return `<nav class="subtabs" aria-label="资料分类">${keys.map((key) => `<button data-action="catalog" data-id="${key}" class="${selected === key ? "active" : ""}" aria-current="${selected === key ? "page" : "false"}">${esc(catalogs[key].title)}</button>`).join("")}</nav>`;
@@ -1350,7 +1368,7 @@ export class WorkspaceUI {
     let pendingFile = null, pendingId = "", previewUrl = "";
     const imageFileId = row?.imageFileId || "";
     this.dialogForm(
-      row ? "编辑库存记录" : "新建库存记录",
+      row ? "修改库存" : "上传库存",
       fields(catalogs.inventory.fields, row || {}) +
         `<section class="inventory-image-field"><label for="inventoryImageUpload">商品图片（可选）</label><input type="hidden" id="inventoryImageFileId" name="imageFileId" value="${esc(imageFileId)}"><div class="inventory-image-editor"><div class="inventory-image-preview">${imageFileId ? `<img data-image-file="${esc(imageFileId)}" alt="${esc(row.sku)} 库存图片">` : '<span>暂无图片</span>'}</div><div><input id="inventoryImageUpload" type="file" accept="image/png,image/jpeg"><p class="muted">支持 PNG 或 JPEG，单张不超过 3 MB。</p><button type="button" class="action-button" id="removeInventoryImage" ${imageFileId ? "" : "hidden"}>移除图片</button></div></div></section>`,
       async (values) => {

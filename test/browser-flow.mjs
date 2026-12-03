@@ -231,10 +231,14 @@ try {
   await submit();
   assert.match(await page.locator("#pageContent").innerText(), /BROWSER-INV/);
   assert.equal(await page.locator('[data-action="import-inventory"]').count(), 0);
+  assert.equal(await page.locator('[data-action="export-catalog"][data-id="inventory"]').count(), 0);
+  assert.equal(await page.locator("#workspaceSearch").count(), 0);
+  assert.match(await page.locator(".inventory-record-list").innerText(), /SKU[\s\S]*BROWSER-INV[\s\S]*库存数量[\s\S]*7/);
   const browserInventory = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory);
   const browserInventoryId = browserInventory.find((row) => row.sku === "BROWSER-INV").id;
   assert.equal(browserInventory.find((row) => row.sku === "BROWSER-INV").quantity, 7);
-  assert.ok(await page.getByRole("button", { name: "更新库存", exact: true }).count() >= 1);
+  assert.equal(await page.getByRole("button", { name: "上传库存", exact: true }).count(), 1);
+  assert.ok(await page.getByRole("button", { name: "修改", exact: true }).count() >= 1);
   await page.screenshot({ path: "test-output/inventory-desktop.png", fullPage: true });
   await action("delete-inventory", browserInventoryId);
   assert.match(await page.locator("#workDialog").innerText(), /BROWSER-INV/);
