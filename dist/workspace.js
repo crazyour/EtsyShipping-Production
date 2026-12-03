@@ -66,6 +66,7 @@ const btn = (label, action, id = "", primary = false) =>
   `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
 const deleteInventoryButton = (row) => `<button type="button" class="action-button danger" data-action="delete-inventory" data-id="${esc(row.id)}" aria-label="删除库存 ${esc(row.sku)}">删除</button>`;
+const deleteCraftCategoryButton = (row) => `<button type="button" class="action-button danger" data-action="delete-craft-category" data-id="${esc(row.id)}" aria-label="删除工艺项目分类 ${esc(row.name)}">删除</button>`;
 const empty = (
   message = "没有符合条件的记录",
   detail = "调整筛选条件，或使用上方按钮创建记录。",
@@ -579,7 +580,7 @@ export class WorkspaceUI {
         const isActive = this.craftFilter === child.name;
         return `<button type="button" data-action="craft-filter" data-id="${esc(child.name)}" class="craft-subcategory${isActive ? " active" : ""}" aria-pressed="${isActive}"><span>${esc(child.name)}</span><b>${exactOrders.length}</b></button>`;
       }).join("")}</div>` : ""}</div>`;
-    }).join("")}<button type="button" class="craft-add-category" data-action="new-craft-category" aria-label="添加工艺项目类别"><span aria-hidden="true">＋</span><span>添加类别</span></button></aside>`;
+    }).join("")}</aside>`;
   }
   orders() {
     const activeOrders = this.data.orders.filter((order) => !order.archived);
@@ -1333,7 +1334,7 @@ export class WorkspaceUI {
           [...fs.map((f) => esc(f.label)), ...(inventory ? [] : ["状态"]), "操作"],
           rows.map(
             (r) =>
-              `<tr>${fs.map((f) => `<td>${catalogCell(r, f)}</td>`).join("")}${inventory ? "" : `<td>${tag(r.enabled ? "启用" : "停用")}</td>`}<td><div class="row-actions">${key === "craftCategories" && !r.parentId && r.enabled ? btn("新建下级分类", "new-subcategory", r.id) : ""}${btn(inventory ? "更新库存" : "编辑", "edit-catalog", key + ":" + r.id)}${inventory ? deleteInventoryButton(r) : btn(r.enabled ? "停用" : "启用", "toggle-catalog", key + ":" + r.id)}${key === "templates" ? btn("预览", "template-preview", r.id) : ""}</div></td></tr>`,
+              `<tr>${fs.map((f) => `<td>${catalogCell(r, f)}</td>`).join("")}${inventory ? "" : `<td>${tag(r.enabled ? "启用" : "停用")}</td>`}<td><div class="row-actions">${key === "craftCategories" && !r.parentId && r.enabled ? btn("新建下级分类", "new-subcategory", r.id) : ""}${btn(inventory ? "更新库存" : "编辑", "edit-catalog", key + ":" + r.id)}${inventory ? deleteInventoryButton(r) : btn(r.enabled ? "停用" : "启用", "toggle-catalog", key + ":" + r.id)}${key === "craftCategories" && r.id !== "CRAFT-UNCATEGORIZED" ? deleteCraftCategoryButton(r) : ""}${key === "templates" ? btn("预览", "template-preview", r.id) : ""}</div></td></tr>`,
           ),
         ),
       btn("导出 CSV", "export-catalog", key) +
@@ -1557,9 +1558,6 @@ export class WorkspaceUI {
         this.selected.clear();
         this.render();
         break;
-      case "new-craft-category":
-        this.catalogForm("craftCategories");
-        break;
       case "proxy-stock-filter":
         this.proxyStockFilter = id;
         this.render();
@@ -1770,6 +1768,36 @@ export class WorkspaceUI {
             const result = await this.store.deleteInventory(id);
             if (result.imageFileId) await this.fileDb("delete", result.imageFileId);
             this.toast(`库存 ${result.sku} 已删除`);
+          },
+          "确认删除",
+        );
+        queueMicrotask(() => {
+          const confirm = this.dialog.querySelector('[type="submit"]');
+          confirm?.classList.remove("primary");
+          confirm?.classList.add("danger");
+          const cancel = this.dialog.querySelector(".dialog-footer [data-close]");
+          if (cancel) { cancel.textContent = "取消"; cancel.focus(); }
+        });
+        break;
+      }
+      case "delete-craft-category": {
+        const category = this.data.craftCategories.find((item) => item.id === id);
+        if (!category) throw new Error("工艺项目分类不存在或已经删除。");
+        if (category.id === "CRAFT-UNCATEGORIZED") throw new Error("系统“未分类”不能删除。");
+        const children = this.data.craftCategories.filter((item) => item.parentId === category.id);
+        const names = new Set([category.name, ...children.map((item) => item.name)]);
+        const affected = this.data.orders.filter((order) => names.has(order.craftCategory)).length;
+        const detail = `${children.length ? `将同时删除 ${children.length} 个下级分类。` : ""}${affected ? `${affected} 笔相关订单将自动移到“未分类”。` : ""}此操作无法撤销。`;
+        this.confirm(
+          "删除工艺项目分类",
+          `确定删除“${category.name}”吗？${detail}`,
+          async () => {
+            const result = await this.store.deleteCraftCategory(id);
+            if (result.removedNames.includes(this.craftFilter)) this.craftFilter = "";
+            if (result.removedNames.includes(this.pdf.craftCategory)) this.pdf.craftCategory = "";
+            this.toast(result.reassigned
+              ? `已删除 ${result.removed} 个分类，${result.reassigned} 笔订单已移到未分类`
+              : `已删除 ${result.removed} 个分类`);
           },
           "确认删除",
         );

@@ -1092,6 +1092,8 @@ export class WorkspaceStore {
           const parent = values.parentId
             ? d.craftCategories.find((category) => category.id === values.parentId)
             : null;
+          if (row?.id === "CRAFT-UNCATEGORIZED" && (values.name !== "未分类" || values.parentId))
+            throw new Error("系统“未分类”用于承接已删除分类的订单，不能改名或调整层级。");
           if (values.parentId && (!parent || parent.id === id))
             throw new Error("请选择有效的上级分类。");
           if (parent?.parentId)
@@ -1140,6 +1142,8 @@ export class WorkspaceStore {
       const row = d[key]?.find((r) => r.id === id);
       if (!row) throw new Error("资料不存在。");
       if (key === "craftCategories") {
+        if (row.id === "CRAFT-UNCATEGORIZED" && row.enabled)
+          throw new Error("系统“未分类”需要保持启用。");
         if (row.enabled && d.craftCategories.filter((category) => category.enabled).length <= 1)
           throw new Error("至少保留一个启用的工艺项目分类。");
         if (row.enabled && d.craftCategories.some((category) => category.parentId === row.id && category.enabled))
@@ -1149,6 +1153,34 @@ export class WorkspaceStore {
           throw new Error("请先启用上级分类，再启用该下级分类。");
       }
       row.enabled = !row.enabled;
+    });
+  }
+  deleteCraftCategory(id) {
+    return this.commit("删除工艺项目分类", id, (d) => {
+      const row = d.craftCategories.find((category) => category.id === id);
+      if (!row) throw new Error("工艺项目分类不存在或已经删除。");
+      if (row.id === "CRAFT-UNCATEGORIZED")
+        throw new Error("系统“未分类”用于承接已删除分类的订单，不能删除。");
+      let fallback = d.craftCategories.find((category) => category.id === "CRAFT-UNCATEGORIZED");
+      if (!fallback) {
+        fallback = { id: "CRAFT-UNCATEGORIZED", name: "未分类", parentId: "", notes: "旧订单及尚未归类的订单", enabled: true };
+        d.craftCategories.unshift(fallback);
+      }
+      const children = d.craftCategories.filter((category) => category.parentId === row.id);
+      if (children.some((category) => category.id === fallback.id))
+        throw new Error("该分类包含系统“未分类”，请先恢复分类层级。");
+      const removed = [row, ...children];
+      const removedIds = new Set(removed.map((category) => category.id));
+      const removedNames = new Set(removed.map((category) => category.name));
+      let reassigned = 0;
+      for (const order of d.orders) {
+        if (!removedNames.has(order.craftCategory)) continue;
+        order.craftCategory = fallback.name;
+        order.updatedAt = now();
+        reassigned++;
+      }
+      d.craftCategories = d.craftCategories.filter((category) => !removedIds.has(category.id));
+      return { name: row.name, removedNames: [...removedNames], removed: removed.length, reassigned };
     });
   }
   saveSettings(values) {

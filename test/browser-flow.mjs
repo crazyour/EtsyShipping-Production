@@ -77,6 +77,7 @@ try {
   await fill({ name: "浏览器精细雕刻", notes: "管理员创建的下级分类" });
   await submit();
   assert.match(await page.locator("#pageContent").innerText(), /浏览器精细雕刻/);
+  assert.ok(await page.locator('[data-action="delete-craft-category"]').count() >= 2);
   await navigate("upload");
   await action("pdf-manual");
   await fill({
@@ -122,11 +123,7 @@ try {
   await navigate("proxyPrint");
   assert.doesNotMatch(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
   await navigate("orders");
-  assert.equal(await page.locator('[data-action="new-craft-category"]').count(), 1);
-  await action("new-craft-category");
-  await fill({ name: "订单页新增类别", notes: "从全部订单左侧直接添加" });
-  await submit();
-  assert.equal(await page.locator('[data-action="craft-filter"][data-id="订单页新增类别"]').count(), 1);
+  assert.equal(await page.locator('[data-action="new-craft-category"]').count(), 0);
   assert.equal(await page.locator('[data-action="craft-filter"][data-id="浏览器精细雕刻"]').count(), 1);
   await action("craft-filter", "浏览器雕刻工艺");
   assert.match(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);

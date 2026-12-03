@@ -211,6 +211,12 @@ test("admins create craft categories and orders keep a valid category", () => {
   store.toggleCatalog("craftCategories", child.id);
   store.toggleCatalog("craftCategories", parent.id);
   assert.equal(store.data.craftCategories.find((row) => row.id === parent.id).enabled, false);
+  assert.throws(() => store.deleteCraftCategory("CRAFT-UNCATEGORIZED"), /不能删除/);
+  const deleted = store.deleteCraftCategory(parent.id);
+  assert.deepEqual(deleted, { name: "激光雕刻", removedNames: ["激光雕刻", "精细雕刻"], removed: 2, reassigned: 1 });
+  assert.equal(store.data.craftCategories.some((row) => [parent.id, child.id].includes(row.id)), false);
+  assert.equal(store.data.orders.find((row) => row.id === id).craftCategory, "未分类");
+  assert.throws(() => store.deleteCraftCategory(parent.id), /不存在/);
   assert.throws(() => store.saveOrder({ ...order, externalId: "BAD-CRAFT", craftCategory: "不存在" }), /工艺项目分类/);
 });
 test("manual processed marker toggles independently and persists after reload", () => {
