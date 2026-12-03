@@ -29,14 +29,18 @@ export function draftFromExtraction(order, source, imageFiles, skuCatalog = []) 
 }
 
 export class PdfImportUI {
-  constructor(ui) { this.ui = ui; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.generation = 0; this.controller = null; this.error = ""; }
-  reset() { this.controller?.abort(); this.generation++; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.error = ""; }
+  constructor(ui) { this.ui = ui; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.generation = 0; this.controller = null; this.error = ""; this.craftCategory = ""; }
+  reset() { this.controller?.abort(); this.generation++; this.jobs = []; this.busy = false; this.preparing = false; this.reviewing = false; this.error = ""; this.craftCategory = ""; }
   render() {
+    const categoryOptions = this.ui.craftCategoryOptions().map(([value, label]) =>
+      `<option value="${esc(value)}" ${this.craftCategory === value ? "selected" : ""}>${esc(label)}</option>`).join("");
     return this.ui.heading("上传 PDF", button("手工录入", "manual", "")) +
       (this.error ? `<p class="form-error" role="alert">${esc(this.error)}</p>` : "") +
       `<section class="section pdf-upload-section"><div class="pdf-dropzone" aria-busy="${this.busy}">
         <div class="pdf-file-mark" aria-hidden="true">PDF</div>
+        <label class="pdf-category-field" for="pdfCraftCategory"><span>工艺品类别 <strong>必选</strong></span><select id="pdfCraftCategory" required ${this.busy ? "disabled" : ""}><option value="">请选择已有工艺品类别</option>${categoryOptions}</select></label>
         <label class="file-button ${this.busy ? "is-disabled" : ""}">选择 PDF 文件<input id="pdfFiles" type="file" accept=".pdf,application/pdf" multiple ${this.busy ? "disabled" : ""}></label>
+        <small>本批 PDF 提取的订单将默认归入所选类别，核对时可单独修改。</small>
       </div></section>` +
       (this.jobs.length ? `<section class="section"><div class="section-head"><h2>本次提取</h2><span role="status">${this.busy ? "正在依次处理文件…" : "请选择订单核对"}</span></div>
         <div class="pdf-jobs">${this.jobs.map((job) => this.jobCard(job)).join("")}</div></section>` : "");
@@ -44,6 +48,7 @@ export class PdfImportUI {
   jobCard(job) {
     const status = { queued: "等待处理", extracting: "正在提取…", ready: "待核对", error: "提取未完成", duplicate: "已导入" }[job.status];
     return `<article class="pdf-job"><header><strong>${esc(job.file.name)}</strong><span class="tag ${job.status === "error" ? "bad" : "warn"}">${status}</span></header>
+      <p class="muted">工艺品类别：${esc(job.craftCategory || "未选择")}</p>
       ${job.error ? `<p class="form-error" role="alert">${esc(job.error)}</p>${button("重试", "retry", job.id)}` : ""}
       ${job.status === "duplicate" ? '<p class="muted">此 PDF 已保存在当前工作区，未再次调用模型。</p>' : ""}
       ${job.result ? `<p class="muted">${job.result.pageCount} 页 · ${job.result.orders.length} 笔订单${job.result.attempts.length > 1 ? " · 已完成一次备用模型复核" : ""}</p>
@@ -79,6 +84,8 @@ export class PdfImportUI {
   async addFiles(files) {
     if (this.busy || this.preparing) throw new Error("正在处理文件，请等待本批完成。");
     if (!this.ui.apiAdmin) throw new Error("请使用站点管理员账号登录后上传 PDF。演练入口不调用付费 API。");
+    const category = this.ui.data.craftCategories.find((item) => item.enabled && item.name === this.craftCategory);
+    if (!category) throw new Error("请先选择一个已有的工艺品类别，再上传 PDF。");
     if (!files.length || files.length > 10) throw new Error("每批请选择 1–10 份 PDF。");
     for (const file of files) {
       if (!/\.pdf$/i.test(file.name) || !["", "application/pdf"].includes(file.type)) throw new Error("只支持 PDF 文件。");
@@ -92,7 +99,7 @@ export class PdfImportUI {
     finally { if (generation === this.generation) this.preparing = false; }
     if (generation !== this.generation) return;
     if (!status.configured) throw new Error("GPT 尚未配置，请管理员设置 OPENAI_API_KEY 后重新部署。");
-    const jobs = files.map((file) => ({ id: crypto.randomUUID(), file, status: "queued", saved: new Map() }));
+    const jobs = files.map((file) => ({ id: crypto.randomUUID(), file, craftCategory: category.name, status: "queued", saved: new Map() }));
     this.jobs.push(...jobs);
     await this.run(jobs);
   }
@@ -226,6 +233,7 @@ export class PdfImportUI {
         issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,
         imageChoices: job.result.images.map((i) => ({ id: i.id, page: i.page, fileId: job.imageFiles[i.id] })).filter((i) => i.fileId) };
       const draft = draftFromExtraction(job.result.orders[index], source, job.imageFiles, this.ui.data.skus);
+      if (job.craftCategory) draft.craftCategory = job.craftCategory;
       if (job.duplicateOverrides?.has(index)) draft.allowDuplicateOrderNumber = true;
       if (generation !== this.generation) return;
       this.ui.orderForm(overwriteTarget?.id || null, draft, (savedId) => { job.saved.set(index, savedId); }, overwriteTarget ? { overwrite: true } : {});

@@ -1,13 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { WorkspaceStore, csvEncode, csvParse } from "../dist/workspace-store.js";
-import { draftFromExtraction, orderItems } from "../dist/pdf-import.js";
+import { draftFromExtraction, orderItems, PdfImportUI } from "../dist/pdf-import.js";
 const memory = () => ({ value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } });
 const extracted = () => ({ externalId: "PDF-TEST", store: "Test Shop", recipient: "Example Buyer", country: "US", city: "Denver",
   postal: "80237-1132", state: "Colorado", address: "100 Example Street", amount: 91.93, currency: "USD", stockStatus: "有货", isGift: true,
   items: [{ title: "Door bells", sku: "LD-443-6-bells", variation: "Gold", quantity: 4, unitPrice: 14.99, sourcePage: 1, imageId: "pic1" },
           { title: "Temple bells", sku: "LD-389- ring bells", variation: null, quantity: 3, unitPrice: 14.99, sourcePage: 1, imageId: "pic2" }] });
 const source = { fileId: "PDF-001", name: "example.pdf", sha256: "sample-hash", text: "original text", orderCount: 1 };
+test("PDF upload requires an existing category and keeps it with the upload job", async () => {
+  const host = {
+    apiAdmin: true,
+    data: { craftCategories: [{ name: "木雕", enabled: true }, { name: "停用分类", enabled: false }] },
+    async request() { return { configured: true }; },
+  };
+  const pdf = new PdfImportUI(host);
+  const file = { name: "order.pdf", type: "application/pdf", size: 100 };
+  await assert.rejects(pdf.addFiles([file]), /请先选择一个已有的工艺品类别/);
+  pdf.craftCategory = "停用分类";
+  await assert.rejects(pdf.addFiles([file]), /请先选择一个已有的工艺品类别/);
+  let jobs;
+  pdf.craftCategory = "木雕";
+  pdf.run = async (rows) => { jobs = rows; };
+  await pdf.addFiles([file]);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].craftCategory, "木雕");
+});
 test("PDF import preserves all items, original SKUs, images and source across save/edit/reload", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const draft = draftFromExtraction(extracted(), source, { pic1: "IMG-1", pic2: "IMG-2" });

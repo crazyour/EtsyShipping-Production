@@ -58,11 +58,16 @@ const navigate = async (name) => {
   await page.locator(`#sidebar [data-page="${name}"]`).click();
 };
 const close = async () => { await page.locator("#workDialog [data-close]").first().click(); await page.waitForFunction(() => !document.querySelector("#workDialog").open); };
-const upload = (path = "test-output/fixture.pdf") => page.locator("#pdfFiles").setInputFiles(path);
+const upload = async (path = "test-output/fixture.pdf") => {
+  await page.locator("#pdfCraftCategory").selectOption("未分类");
+  await page.locator("#pdfFiles").setInputFiles(path);
+};
 const submit = async () => { await page.locator('#workForm [type="submit"]').click(); await page.waitForFunction(() => !document.querySelector("#workDialog").open); };
 try {
   await page.goto(base);
   await page.locator("#pdfFiles").waitFor();
+  assert.equal(await page.locator("#pdfCraftCategory").getAttribute("required"), "");
+  assert.equal(await page.locator("#pdfCraftCategory option").filter({ hasText: "未分类" }).count(), 1);
   assert.equal(await page.locator('[data-page="etsyCloud"]').count(), 0);
   await page.screenshot({ path: "test-output/pdf-upload-desktop.png", fullPage: true });
   configured = false; await upload();
@@ -78,6 +83,7 @@ try {
   await page.screenshot({ path: "test-output/pdf-extracted-desktop.png", fullPage: true });
   await page.locator('[data-action="pdf-review"]').click();
   await page.locator(".order-item-editor").first().waitFor();
+  assert.equal(await page.locator("#field-craftCategory").inputValue(), "未分类");
   assert.equal(await page.locator(".order-item-editor").count(), 2);
   assert.equal(await page.getByLabel("规格（尺寸、颜色等）", { exact: true }).first().inputValue(), variation);
   assert.equal(await page.getByLabel("定制内容（刻字、姓名等，可选）", { exact: true }).first().inputValue(), customization);

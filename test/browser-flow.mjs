@@ -257,6 +257,8 @@ try {
   );
   await navigate("upload");
   assert.equal(await page.locator("#pdfFiles").count(), 1);
+  assert.equal(await page.locator("#pdfCraftCategory").count(), 1);
+  assert.ok(await page.locator("#pdfCraftCategory option", { hasText: "浏览器精细雕刻" }).count() >= 1);
   assert.equal(await page.locator('[data-action="parse-text"], [data-action="import-orders"], [data-page="etsyCloud"]').count(), 0);
   await navigate("orders");
   await page.locator("#workspaceSearch").fill("BROWSER-TEST");

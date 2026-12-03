@@ -1456,6 +1456,12 @@ export class WorkspaceUI {
         await this.pdf.addFiles([...input.files]);
         return;
       }
+      if (input.id === "pdfCraftCategory") {
+        this.pdf.craftCategory = input.value;
+        this.pdf.error = "";
+        this.render();
+        return;
+      }
       if (input.id === "statusFilter") {
         this.filter = input.value;
         this.pageNumber = 1;
