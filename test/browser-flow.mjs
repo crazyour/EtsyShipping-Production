@@ -125,12 +125,12 @@ try {
   await navigate("orders");
   assert.equal(await page.locator('[data-action="new-craft-category"]').count(), 0);
   assert.equal(await page.locator('[data-action="craft-filter"][data-id="浏览器精细雕刻"]').count(), 1);
+  assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .product-thumb`).evaluate((image) => getComputedStyle(image).width), "112px");
   await action("craft-filter", "浏览器雕刻工艺");
   assert.match(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
-  await action("order", orderId);
-  await page.locator("#review-sku-0").fill("BM-01");
-  await page.locator('[name="reviewed"]').check();
-  await submit();
+  assert.equal(await page.locator(`.order-card[data-order="${orderId}"] [data-action="confirm-review"]`).textContent(), "确认复核");
+  await action("confirm-review", orderId);
+  assert.equal(await page.evaluate((id) => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).orders.find((order) => order.id === id).status, orderId), "待选物流");
   await navigate("shipping");
   await action("select", orderId);
   const inventoryBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory.find((row) => row.sku === "BM-01").quantity);
@@ -296,6 +296,7 @@ try {
     path: "test-output/orders-mobile.png",
     fullPage: true,
   });
+  assert.equal(await page.locator(".order-card .product-thumb").first().evaluate((image) => getComputedStyle(image).width), "96px");
   assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

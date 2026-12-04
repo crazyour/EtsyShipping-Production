@@ -29,6 +29,8 @@
 .action-button.danger:hover { border-color: #b42318; background: #fff1f0; }
 .order-card > header label { display: flex; align-items: center; gap: .5rem; min-width: 0; overflow-wrap: anywhere; }
 .order-card-body { display: flex; align-items: center; gap: .8rem; padding: 1rem; }
+.order-card-body > .product-thumb,
+.order-card-body > .product-placeholder { width: 112px; height: 112px; min-width: 112px; border-radius: 5px; }
 .order-card-body > div:not(.product-placeholder) { display: grid; gap: .35rem; min-width: 0; overflow-wrap: anywhere; }
 .order-card-amount { margin-left: auto; white-space: nowrap; }
 .order-card-details { display: grid; gap: .65rem; padding: 0 1rem 1rem; }
@@ -145,6 +147,8 @@ dialog.wide { width: min(1100px, calc(100vw - 32px)); }
   .address-grid > div { grid-template-columns: 85px minmax(0, 1fr); }
   .order-card > footer { flex-wrap: wrap; }
   .order-card-body { flex-wrap: wrap; }
+  .order-card-body > .product-thumb,
+  .order-card-body > .product-placeholder { width: 96px; height: 96px; min-width: 96px; }
   .order-card-amount { margin-left: 0; }
   .order-card-details dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .order-progress li { font-size: .8rem; }

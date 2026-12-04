@@ -16,7 +16,7 @@ import {
 import { CloudWorkspaceStore } from "./cloud-workspace.js";
 import { PdfImportUI, orderItems } from "./pdf-import.js";
 import { matchesWorkspaceSearch } from "./workspace-search.js";
-import { validateOrderImage } from "./order-images.js";
+import { prepareOrderImage, validateOrderImage } from "./order-images.js";
 
 export const pages = {
   dashboard: "经营看板",
@@ -365,7 +365,10 @@ export class WorkspaceUI {
         e.preventDefault();
         if (!onSubmit) return;
         const button = form.querySelector("[type=submit]");
+        const buttonLabel = button.textContent;
         button.disabled = true;
+        button.textContent = "正在保存…";
+        form.setAttribute("aria-busy", "true");
         try {
           if (this.store.cloud && openedRevision !== this.store.data.revision) throw new Error("共享数据已更新，请关闭表单并重新打开，核对后再保存。");
           const values = Object.fromEntries(new FormData(form));
@@ -386,6 +389,8 @@ export class WorkspaceUI {
           out.focus();
         } finally {
           button.disabled = false;
+          button.textContent = buttonLabel;
+          form.removeAttribute("aria-busy");
         }
       });
     });
@@ -538,7 +543,7 @@ export class WorkspaceUI {
       ],
       rows.map(
         (o, i) =>
-          `<tr data-order="${esc(o.id)}"><td>${selectable ? `<input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.number)}" ${this.selected.has(o.id) ? "checked" : ""}>` : i + 1}</td><td><button class="cell-link" data-action="order" data-id="${esc(o.id)}">${esc(o.number)}</button><small>${esc(o.externalId || "未填写平台单号")}</small></td><td>${esc(o.store)}<small>${esc(o.recipient)}</small></td><td>${esc(o.country)}</td><td>${esc(o.product)}<small>${esc(o.sku || "未填写 SKU")}</small></td><td>${o.quantity}</td><td>${tag(o.status)}</td><td>${stockTag(o.stockStatus)}</td><td>${esc(o.handler || "未分配")}</td><td><button class="row-button" data-action="order" data-id="${esc(o.id)}">查看 / 复核</button></td></tr>`,
+          `<tr data-order="${esc(o.id)}"><td>${selectable ? `<input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.number)}" ${this.selected.has(o.id) ? "checked" : ""}>` : i + 1}</td><td><button class="cell-link" data-action="order" data-id="${esc(o.id)}">${esc(o.number)}</button><small>${esc(o.externalId || "未填写平台单号")}</small></td><td>${esc(o.store)}<small>${esc(o.recipient)}</small></td><td>${esc(o.country)}</td><td>${esc(o.product)}<small>${esc(o.sku || "未填写 SKU")}</small></td><td>${o.quantity}</td><td>${tag(o.status)}</td><td>${stockTag(o.stockStatus)}</td><td>${esc(o.handler || "未分配")}</td><td><button class="row-button" data-action="${o.status === "待复核" ? "confirm-review" : "order"}" data-id="${esc(o.id)}">${o.status === "待复核" ? "确认复核" : "查看详情"}</button></td></tr>`,
       ),
     );
   }
@@ -549,7 +554,7 @@ export class WorkspaceUI {
       return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span></div></header>
         <div class="order-card-body">${first.imageFileId ? `<img class="product-thumb" data-image-file="${esc(first.imageFileId)}" alt="${esc(first.title)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
         <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Color", "Colour", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "尺寸", "大小"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
-        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${btn("查看 / 复核", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
+        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${o.status === "待复核" ? btn("确认复核", "confirm-review", o.id, true) : btn("查看详情", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
   craftCategoryNames(name) {
@@ -622,7 +627,7 @@ export class WorkspaceUI {
       const toggle = type === "非库存货"
         ? `<button type="button" class="action-button proxy-stock-toggle" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} 标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}">标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}</button>`
         : "";
-      return `<article class="proxy-print-order" data-order="${esc(order.id)}"><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small>${order.proxyPrintStatus === "缺货" && order.proxyPrintShortages?.length ? `<small class="proxy-stock-reason">${esc(order.proxyPrintShortages.join("；"))}</small>` : ""}</div><div class="proxy-print-order-actions">${proxyPrintTypeTag(type)}${stockTag(order.proxyPrintStatus)}${tag(order.status)}${toggle}${btn("查看 / 复核", "order", order.id)}</div></article>`;
+      return `<article class="proxy-print-order" data-order="${esc(order.id)}"><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small>${order.proxyPrintStatus === "缺货" && order.proxyPrintShortages?.length ? `<small class="proxy-stock-reason">${esc(order.proxyPrintShortages.join("；"))}</small>` : ""}</div><div class="proxy-print-order-actions">${proxyPrintTypeTag(type)}${stockTag(order.proxyPrintStatus)}${tag(order.status)}${toggle}${btn("查看详情", "order", order.id)}</div></article>`;
     }).join("")}</div>`;
   }
   proxyPrint() {
@@ -701,8 +706,8 @@ export class WorkspaceUI {
     const sourcePicker = imageChoices.length ? `<label class="item-image-choice" for="item-image-choice-${index}"><span>PDF 提取图片</span><select id="item-image-choice-${index}" data-item-image-choice>${options([["", "不使用 PDF 图片"], ...imageChoices.map((i) => [i.fileId, `第 ${i.page} 页 · ${i.id}`])], item.imageFileId)}</select></label>` : "";
     return `<fieldset class="order-item-editor"><legend>商品 ${index + 1}</legend>
       <div class="form-grid">${input("title", "商品名称", "text", true)}${input("platformSku", "平台 SKU（原文，可选）")}${input("quantity", "数量", "number", true)}${input("unitPrice", "销售单价", "number")}${textarea("variation", "规格（尺寸、颜色等）")}${textarea("customization", "定制内容（刻字、姓名等，可选）")}${input("sku", "SKU（可选）")}
-      <div class="form-field span-2 item-image-field"><span class="item-image-label">商品图片（可选）</span><div class="item-image-controls">${sourcePicker}<label class="file-button">上传图片<input type="file" data-item-image-upload accept="image/png,image/jpeg,.png,.jpg,.jpeg"></label><button type="button" class="action-button" data-remove-item-image ${item.imageFileId ? "" : "hidden"}>移除图片</button></div><input type="hidden" data-item-field="imageFileId" value="${esc(item.imageFileId || "")}"><small class="item-image-help">PDF 提取图和手动上传的 PNG、JPG 均使用原图，单张不超过 3 MB。</small></div>
-      <div class="item-editor-preview"><div class="item-image-preview" aria-live="polite">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : '<span class="product-placeholder">暂无图片</span>'}</div><span class="item-image-name">${item.imageFileId ? "已选择商品图片" : "尚未上传"}</span><button type="button" class="action-button danger" data-remove-item>移除此商品</button></div></div>
+      <div class="form-field span-2 item-image-field"><span class="item-image-label">商品图片（可选）</span><div class="item-image-controls">${sourcePicker}<label class="file-button">上传图片<input type="file" data-item-image-upload accept="image/png,image/jpeg,.png,.jpg,.jpeg"></label><button type="button" class="action-button" data-remove-item-image ${item.imageFileId ? "" : "hidden"}>移除图片</button></div><input type="hidden" data-item-field="imageFileId" value="${esc(item.imageFileId || "")}"><small class="item-image-help">支持 PNG、JPG，单张不超过 5 MB；较大图片保存前会自动优化。</small></div>
+      <div class="item-editor-preview"><div class="item-image-preview" aria-live="polite">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="商品图片">` : '<span class="product-placeholder">暂无图片</span>'}</div><span class="item-image-name" role="status">${item.imageFileId ? "已选择商品图片" : "尚未上传"}</span><button type="button" class="action-button danger" data-remove-item>移除此商品</button></div></div>
       <input type="hidden" data-item-field="sourcePage" value="${esc(item.sourcePage || "")}"></fieldset>`;
   }
   orderForm(id, initial = {}, afterSave = null, options = {}) {
@@ -811,7 +816,7 @@ export class WorkspaceUI {
         this.releaseImages(editor);
         editor.remove();
       });
-      form.querySelector("#itemEditors")?.addEventListener("change", (event) => {
+      form.querySelector("#itemEditors")?.addEventListener("change", async (event) => {
         const editor = event.target.closest(".order-item-editor");
         if (event.target.matches("[data-item-image-choice]")) {
           setItemImage(editor, event.target.value);
@@ -820,10 +825,25 @@ export class WorkspaceUI {
         if (!event.target.matches("[data-item-image-upload]")) return;
         const file = event.target.files[0];
         if (!file) return;
+        const submit = form.querySelector('[type="submit"]');
+        const imageName = editor.querySelector(".item-image-name");
+        const previousName = imageName.textContent;
+        event.target.disabled = true;
+        submit.disabled = true;
+        imageName.textContent = "正在优化图片…";
         try {
           validateOrderImage(file);
-          setItemImage(editor, `IMG-${crypto.randomUUID()}`, file);
-        } catch (error) { this.toast(error.message); }
+          const prepared = await prepareOrderImage(file);
+          if (!form.isConnected) return;
+          setItemImage(editor, `IMG-${crypto.randomUUID()}`, prepared);
+          if (prepared !== file) this.toast("图片较大，已自动优化后等待保存");
+        } catch (error) {
+          imageName.textContent = previousName;
+          this.toast(error.message);
+        } finally {
+          event.target.disabled = false;
+          submit.disabled = false;
+        }
         event.target.value = "";
       });
       this.dialog.addEventListener("close", () => {
@@ -1391,7 +1411,7 @@ export class WorkspaceUI {
     this.dialogForm(
       row ? "修改库存" : "上传库存",
       fields(catalogs.inventory.fields, row || {}) +
-        `<section class="inventory-image-field"><label for="inventoryImageUpload">商品图片（可选）</label><input type="hidden" id="inventoryImageFileId" name="imageFileId" value="${esc(imageFileId)}"><div class="inventory-image-editor"><div class="inventory-image-preview">${imageFileId ? `<img data-image-file="${esc(imageFileId)}" alt="${esc(row.sku)} 库存图片">` : '<span>暂无图片</span>'}</div><div><input id="inventoryImageUpload" type="file" accept="image/png,image/jpeg"><p class="muted">支持 PNG 或 JPEG，单张不超过 3 MB。</p><button type="button" class="action-button" id="removeInventoryImage" ${imageFileId ? "" : "hidden"}>移除图片</button></div></div></section>`,
+        `<section class="inventory-image-field"><label for="inventoryImageUpload">商品图片（可选）</label><input type="hidden" id="inventoryImageFileId" name="imageFileId" value="${esc(imageFileId)}"><div class="inventory-image-editor"><div class="inventory-image-preview">${imageFileId ? `<img data-image-file="${esc(imageFileId)}" alt="${esc(row.sku)} 库存图片">` : '<span>暂无图片</span>'}</div><div><input id="inventoryImageUpload" type="file" accept="image/png,image/jpeg"><p class="muted" id="inventoryImageStatus" role="status">支持 PNG 或 JPEG，单张不超过 5 MB；较大图片保存前会自动优化。</p><button type="button" class="action-button" id="removeInventoryImage" ${imageFileId ? "" : "hidden"}>移除图片</button></div></div></section>`,
       async (values) => {
         const previous = row?.imageFileId || "";
         let uploaded = false;
@@ -1418,24 +1438,40 @@ export class WorkspaceUI {
       const input = form.querySelector("#inventoryImageUpload");
       const preview = form.querySelector(".inventory-image-preview");
       const remove = form.querySelector("#removeInventoryImage");
+      const submit = form.querySelector('[type="submit"]');
+      const status = form.querySelector("#inventoryImageStatus");
+      const imageHelp = status.textContent;
       const showImage = (src, alt) => {
         this.releaseImages(preview);
         preview.innerHTML = src ? `<img src="${esc(src)}" alt="${esc(alt)}">` : "<span>暂无图片</span>";
         this.enhanceImages(preview);
         remove.hidden = !src;
       };
-      input.addEventListener("change", () => {
+      input.addEventListener("change", async () => {
         const file = input.files[0];
         if (!file) return;
+        input.disabled = true;
+        submit.disabled = true;
+        status.textContent = "正在优化图片…";
         try {
           validateOrderImage(file);
+          const prepared = await prepareOrderImage(file);
+          if (!form.isConnected) return;
           if (previewUrl) URL.revokeObjectURL(previewUrl);
-          previewUrl = URL.createObjectURL(file);
-          pendingFile = file;
+          previewUrl = URL.createObjectURL(prepared);
+          pendingFile = prepared;
           pendingId = `INVIMG-${crypto.randomUUID()}`;
           hidden.value = pendingId;
-          showImage(previewUrl, file.name);
-        } catch (error) { this.toast(error.message); }
+          showImage(previewUrl, prepared.name);
+          status.textContent = prepared !== file ? "图片已自动优化，等待保存。" : imageHelp;
+          if (prepared !== file) this.toast("图片较大，已自动优化后等待保存");
+        } catch (error) {
+          status.textContent = imageHelp;
+          this.toast(error.message);
+        } finally {
+          input.disabled = false;
+          submit.disabled = false;
+        }
         input.value = "";
       });
       remove.addEventListener("click", () => {
@@ -1555,6 +1591,15 @@ export class WorkspaceUI {
       case "order":
         this.orderDetail(id);
         break;
+      case "confirm-review": {
+        const order = this.data.orders.find((row) => row.id === id && !row.archived);
+        if (!order || order.status !== "待复核") throw new Error("仅待复核订单可以确认。");
+        await this.store.review(id, orderItems(order).map((item) => item.sku || ""));
+        this.toast("复核完成，订单已移到待选择物流");
+        this.selected.delete(id);
+        this.render();
+        break;
+      }
       case "delete-order":
         this.deleteOrderDialog(id);
         break;
