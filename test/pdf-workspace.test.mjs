@@ -26,7 +26,7 @@ test("PDF upload requires an existing category and keeps it with the upload job"
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].craftCategory, "木雕");
 });
-test("PDF import preserves all items, original SKUs, images and source across save/edit/reload", () => {
+test("PDF import preserves all items, original SKUs and source while leaving PDF images unselected by default", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const draft = draftFromExtraction(extracted(), source, { pic1: "IMG-1", pic2: "IMG-2" });
   assert.equal(draft.stockStatus, "缺货", "PDF review defaults inventory status to out of stock");
@@ -37,7 +37,9 @@ test("PDF import preserves all items, original SKUs, images and source across sa
   assert.equal(saved.quantity, 7);
   assert.equal(saved.items.length, 2);
   assert.equal(saved.items[1].platformSku, "LD-389- ring bells");
-  assert.equal(saved.items[1].imageFileId, "IMG-2");
+  assert.equal(saved.items[0].imageFileId, "");
+  assert.equal(saved.items[1].imageFileId, "");
+  assert.deepEqual(saved.attachments, [{ id: source.fileId, name: source.name, kind: "订单 PDF" }]);
   assert.equal(saved.source.text, "original text");
   assert.throws(() => store.saveOrder({ ...draft }), /相同订单号/);
   const duplicateId = store.saveOrder({ ...draft, allowDuplicateOrderNumber: true });

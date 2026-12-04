@@ -67,6 +67,28 @@ class PDFTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(result["issues"]), 1)
 
+    def test_explicit_size_label_triggers_fallback_when_variation_omits_it(self):
+        variation = "Size: 25 cm"
+        raw = pdf_bytes(variation=variation)
+        document = read_pdf(raw)
+        missing = order()
+        issues = check_orders([missing], document)
+        size_issue = next(issue for issue in issues if issue["code"] == "missing_size")
+        self.assertTrue(size_issue["retryable"])
+        self.assertIn("Size:", size_issue["message"])
+        calls = []
+        def extract(doc, model, feedback=None):
+            calls.append((model, feedback))
+            data = order()
+            if feedback:
+                data["items"][0]["variation"] = variation
+            return [data], {"model": model}
+        result = process_pdf(raw, extract)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[1][1])
+        self.assertEqual(result["orders"][0]["items"][0]["variation"], variation)
+        self.assertFalse(any(issue["code"] == "missing_size" for issue in result["issues"]))
+
     def test_optional_gift_message_from_gift_page_survives_validation_without_becoming_notes(self):
         for message in [None, "Happy birthday, Taylor!\nLove, Sam"]:
             raw = pdf_bytes(gift_message=message)
@@ -135,6 +157,7 @@ class PDFTests(unittest.TestCase):
         self.assertTrue(payload["text"]["format"]["strict"])
         self.assertNotIn("data:image", json.dumps(payload))
         self.assertIn("Gift page", payload["input"][1]["content"])
+        self.assertIn("Size:", payload["input"][0]["content"])
         self.assertEqual(orders[0]["statedQuantity"], 7)
         item_schema = payload["text"]["format"]["schema"]["properties"]["orders"]["items"]["properties"]["items"]["items"]
         self.assertIn("customization", item_schema["required"])

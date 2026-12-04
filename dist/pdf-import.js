@@ -30,7 +30,7 @@ function inventoryStatus(items, inventory = []) {
 export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], inventory = []) {
   const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
     quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "", customization: item.customization || "",
-    imageFileId: imageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
+    imageFileId: "", sourcePage: item.sourcePage }));
   for (const item of items) {
     if (!item.platformSku.trim()) continue;
     const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
@@ -39,8 +39,7 @@ export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], 
   return { ...order, stockStatus: inventoryStatus(items, inventory), items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
     quantity: items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0), weight: 0,
     notes: order.notes || "", sourceType: "pdf", synthetic: false, source,
-    attachments: [{ id: source.fileId, name: source.name, kind: "订单 PDF" },
-      ...items.filter((i) => i.imageFileId).map((i) => ({ id: i.imageFileId, name: i.platformSku || i.title, kind: "商品图片" }))] };
+    attachments: [{ id: source.fileId, name: source.name, kind: "订单 PDF" }] };
 }
 
 export class PdfImportUI {

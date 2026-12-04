@@ -92,6 +92,11 @@ try {
   assert.equal(await page.locator('[data-item-field="customization"]').first().getAttribute("required"), null);
   assert.equal(await page.locator('[data-item-field="sku"]').nth(0).inputValue(), "LD-443-6-bells");
   assert.equal(await page.locator('[data-item-field="sku"]').nth(1).inputValue(), "");
+  const imageChoices = page.locator("[data-item-image-choice]");
+  assert.equal(await imageChoices.nth(0).inputValue(), "", "PDF images are not selected by default");
+  assert.equal(await imageChoices.nth(1).inputValue(), "", "each item defaults to no PDF image");
+  await imageChoices.nth(0).selectOption({ index: 1 });
+  await imageChoices.nth(1).selectOption({ index: 2 });
   assert.equal(await page.locator("#field-store").inputValue(), "Test Shop");
   assert.equal(await page.locator("#field-state").inputValue(), "Colorado");
   await page.locator("#field-craftCategory").selectOption("未分类");

@@ -71,6 +71,10 @@ and delivery fees separate. Use null for an absent charge, not an invented zero.
 statedQuantity is the document's total item count, if present. quantities are per line item.
 Keep item variation and customization separate. variation contains product specifications
 such as size, dimensions, color, material and selected style; preserve labels and units.
+For EVERY item, explicitly inspect its nearby text for a case-insensitive `Size:` label
+(including the full-width `Size：` form). When present, copy the complete Size label and
+value into variation exactly as printed; never return null or omit it. Also preserve nearby
+Color/Colour labels in variation. Do this check before finalizing each item.
 customization contains the buyer's personalization requirements, such as engraving text,
 names, dates, font choices for engraving or other made-to-order instructions. Preserve the
 full original wording, language, punctuation and line breaks. Do not put these requirements
@@ -267,6 +271,7 @@ def check_orders(orders, document):
     issues, seen = [], set()
     text = "\n".join(p["text"] for p in document["pages"])
     images = {i["id"]: i for i in document["images"]}
+    size_label = re.compile(r"(?im)^\s*size\s*[:：]\s*\S")
 
     def add(index, code, field, message, retry=False):
         issues.append({"orderIndex": index, "code": code, "field": field,
@@ -310,6 +315,17 @@ def check_orders(orders, document):
             if image_id and (image_id not in images or images[image_id]["page"] != page_number):
                 add(index, "image", field, f"第 {n+1} 件商品图片与来源页不匹配。", True)
                 item["imageId"] = None
+        for page_number in {item.get("sourcePage") for item in items if type(item.get("sourcePage")) is int}:
+            if not 1 <= page_number <= len(document["pages"]):
+                continue
+            page_items = [(n, item) for n, item in enumerate(items) if item.get("sourcePage") == page_number]
+            source_sizes = len(size_label.findall(document["pages"][page_number - 1]["text"]))
+            extracted_sizes = sum(bool(size_label.search(str(item.get("variation") or ""))) for _, item in page_items)
+            if source_sizes > extracted_sizes:
+                missing = next((n for n, item in page_items
+                                if not size_label.search(str(item.get("variation") or ""))), page_items[0][0])
+                add(index, "missing_size", f"items.{missing}.variation",
+                    f"第 {missing+1} 件商品所在原文有 Size: 标签，但尺寸未完整提取。", True)
         quantities = [i.get("quantity") for i in items]
         if all(type(q) is int for q in quantities) and order.get("statedQuantity") is not None:
             if sum(quantities) != order["statedQuantity"]:
