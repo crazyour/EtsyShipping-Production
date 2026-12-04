@@ -9,6 +9,27 @@ export function orderFileIds(order) {
     ...(order.source?.imageChoices || []).map((image) => image.originalFileId),
   ].filter(Boolean))];
 }
+export function orderPdfFileIds(order) {
+  const sourceId = order?.sourceType === "pdf" ? order.source?.fileId : "";
+  return [...new Set([
+    sourceId,
+    ...(order?.attachments || [])
+      .filter((file) => file.kind === "订单 PDF" || (sourceId && file.id === sourceId))
+      .map((file) => file.id),
+  ].filter(Boolean))];
+}
+export function stripOrderPdfReferences(order) {
+  const ids = new Set(orderPdfFileIds(order));
+  if (!ids.size) return [];
+  if (order.source?.fileId && ids.has(order.source.fileId)) {
+    order.source = { ...order.source };
+    delete order.source.fileId;
+  }
+  order.attachments = (order.attachments || []).filter(
+    (file) => file.kind !== "订单 PDF" && !ids.has(file.id),
+  );
+  return [...ids];
+}
 export function workspaceFileIds(data) {
   return [...new Set([
     ...(data.orders || []).flatMap(orderFileIds),
@@ -1231,6 +1252,20 @@ export class WorkspaceStore {
     const sandbox = new WorkspaceStore(memory, this.actor);
     for (const row of rows) sandbox.saveCatalog("prices", row);
     this.commit("批量 CSV 导入", `${rows.length} 条价格`, (d) => { d.prices = sandbox.data.prices; });
+  }
+  purgeOrderPdfs() {
+    return this.commit("清理订单 PDF", "全部订单", (d) => {
+      const removed = new Set();
+      let orders = 0;
+      for (const order of d.orders) {
+        const ids = stripOrderPdfReferences(order);
+        if (!ids.length) continue;
+        orders++;
+        ids.forEach((id) => removed.add(id));
+      }
+      const retained = new Set(workspaceFileIds(d));
+      return { orders, unusedFileIds: [...removed].filter((id) => !retained.has(id)) };
+    });
   }
   restoreInventoryReservation(d, order, shipmentId) {
     const reservation = order?.inventoryReservation;

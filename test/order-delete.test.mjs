@@ -70,11 +70,13 @@ test("deletion clears the import cache so a PDF order can be reviewed and saved 
   assert.deepEqual(job.imageFiles, { second: "SHARED-IMAGE" });
 });
 
-test("logging out during attachment upload cannot reopen a private PDF review dialog", async () => {
+test("logging out during extracted-image upload cannot reopen a private PDF review dialog", async () => {
   let finishUpload, opened = false;
   const ui = new PdfImportUI({ fileDb: () => new Promise((resolve) => { finishUpload = resolve; }),
     orderForm() { opened = true; } });
-  ui.jobs = [{ id: "pending", result: { orders: [{}] }, saved: new Map(), file: { name: "test.pdf" } }];
+  ui.jobs = [{ id: "pending", result: { orders: [{}], images: [{ id: "image-1",
+    dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zt9sAAAAASUVORK5CYII=" }] },
+    saved: new Map(), file: { name: "test.pdf" } }];
   const review = ui.review("pending:0");
   ui.reset(); finishUpload(); await review;
   assert.equal(opened, false); assert.equal(ui.jobs.length, 0); assert.equal(ui.reviewing, false);
@@ -98,7 +100,7 @@ test("duplicate PDF order numbers are acknowledged before any attachments or ord
   assert.equal(fileWrites, 0);
   assert.equal(opened, false);
   await continueDuplicate();
-  assert.equal(fileWrites, 1);
+  assert.equal(fileWrites, 0, "original PDFs are never uploaded to workspace storage");
   assert.equal(opened.allowDuplicateOrderNumber, true);
 });
 
@@ -116,7 +118,7 @@ test("a duplicate PDF order can open the editable existing order in overwrite mo
   await ui.review("overwrite:0");
   assert.equal(opened, undefined);
   await overwriteDuplicate();
-  assert.equal(fileWrites, 1);
+  assert.equal(fileWrites, 0, "overwriting also keeps the original PDF out of storage");
   assert.equal(opened.id, existing.id);
   assert.equal(opened.options.overwrite, true);
   assert.equal(opened.draft.allowDuplicateOrderNumber, undefined);

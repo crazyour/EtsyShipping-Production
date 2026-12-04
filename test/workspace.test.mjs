@@ -179,6 +179,22 @@ test("proxy printing separates non-inventory goods and lets staff switch their s
   assert.throws(() => store.toggleProxyPrintStock(id), /库存货状态由系统核对/);
   assert.equal(new WorkspaceStore(storage).data.orders.find((row) => row.id === id).proxyPrintType, "库存货");
 });
+test("saved orders discard original PDFs while retaining extracted text and product images", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  const id = store.saveOrder({ ...order, externalId: "PDF-CLEANUP", sourceType: "pdf",
+    source: { fileId: "PDF-OLD", name: "old.pdf", text: "Size: 25 cm", sha256: "hash" },
+    attachments: [{ id: "PDF-OLD", name: "old.pdf", kind: "订单 PDF" },
+      { id: "IMG-KEEP", name: "product.png", kind: "商品图片" }],
+    items: [{ title: "Bookmark", quantity: 2, unitPrice: 12, sku: "", imageFileId: "IMG-KEEP" }] });
+  const result = store.purgeOrderPdfs();
+  assert.deepEqual(result, { orders: 1, unusedFileIds: ["PDF-OLD"] });
+  const saved = store.data.orders.find((row) => row.id === id);
+  assert.equal(saved.source.fileId, undefined);
+  assert.equal(saved.source.text, "Size: 25 cm");
+  assert.deepEqual(saved.attachments, [{ id: "IMG-KEEP", name: "product.png", kind: "商品图片" }]);
+  assert.equal(saved.items[0].imageFileId, "IMG-KEEP");
+  assert.equal(new WorkspaceStore(storage).data.orders.find((row) => row.id === id).source.fileId, undefined);
+});
 test("inventory records can be deleted unless reserved by an in-stock order", () => {
   const store = new WorkspaceStore(memory());
   store.saveCatalog("inventory", { sku: "DELETE-ME", quantity: 7, imageFileId: "INVIMG-delete" });

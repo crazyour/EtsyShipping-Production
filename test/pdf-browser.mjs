@@ -124,7 +124,7 @@ try {
   assert.equal((await shared.service.read()).data.orders.length, 1);
   await page.getByRole("button", { name: "取消", exact: true }).click();
   await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
-  await page.getByText("此 PDF 已保存在当前工作区，未再次调用模型。").waitFor();
+  await page.getByText("该 PDF 对应的订单已存在，未再次调用模型。").waitFor();
   assert.equal(extractionCalls, 2);
   await upload("test-output/fixture-duplicate.pdf");
   await page.getByRole("heading", { name: "发现重复订单", exact: true }).waitFor();

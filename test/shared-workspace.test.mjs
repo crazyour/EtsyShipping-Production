@@ -71,6 +71,19 @@ test("files are immutable, missing attachments prevent saves, and shared files a
   await service.mutate(operation("deleteOrder", [b.result], 3), "admin");
   await assert.rejects(service.getFile("PDF-test"), { status: 404 });
 });
+test("purging saved order PDFs removes their cloud files but keeps extracted text", async () => {
+  const { service } = sharedFixture();
+  await service.putFile(pdf());
+  let saved = await service.mutate(operation("saveOrder", [{ ...exampleOrder, externalId: "PDF-CLEANUP",
+    source: { fileId: "PDF-test", name: "example.pdf", text: "Size: 25 cm", sha256: "hash" },
+    attachments: [{ id: "PDF-test", name: "example.pdf", kind: "订单 PDF" }] }]), "admin");
+  saved = await service.mutate(operation("purgeOrderPdfs", [], 1), "admin");
+  assert.deepEqual(saved.result, { orders: 1, unusedFileIds: ["PDF-test"] });
+  assert.equal(saved.data.orders[0].source.fileId, undefined);
+  assert.equal(saved.data.orders[0].source.text, "Size: 25 cm");
+  assert.deepEqual(saved.data.orders[0].attachments, []);
+  await assert.rejects(service.getFile("PDF-test"), { status: 404 });
+});
 test("optional inventory images remain attached and are removed with inventory records", async () => {
   const fixture = sharedFixture(), { service } = fixture;
   await service.putFile(png());

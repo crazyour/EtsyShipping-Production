@@ -28,6 +28,8 @@ function inventoryStatus(items, inventory = []) {
 }
 
 export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], inventory = []) {
+  const sourceMetadata = { ...source };
+  delete sourceMetadata.fileId;
   const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
     quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "", customization: item.customization || "",
     imageFileId: "", sourcePage: item.sourcePage }));
@@ -38,8 +40,8 @@ export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], 
   }
   return { ...order, stockStatus: inventoryStatus(items, inventory), items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
     quantity: items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0), weight: 0,
-    notes: order.notes || "", sourceType: "pdf", synthetic: false, source,
-    attachments: [{ id: source.fileId, name: source.name, kind: "订单 PDF" }] };
+    notes: order.notes || "", sourceType: "pdf", synthetic: false, source: sourceMetadata,
+    attachments: [] };
 }
 
 export class PdfImportUI {
@@ -64,7 +66,7 @@ export class PdfImportUI {
     return `<article class="pdf-job"><header><strong>${esc(job.file.name)}</strong><span class="tag ${job.status === "error" ? "bad" : "warn"}">${status}</span></header>
       <p class="muted">工艺品类别：${esc(job.craftCategory || "未选择")}</p>
       ${job.error ? `<p class="form-error" role="alert">${esc(job.error)}</p>${button("重试", "retry", job.id)}` : ""}
-      ${job.status === "duplicate" ? '<p class="muted">此 PDF 已保存在当前工作区，未再次调用模型。</p>' : ""}
+      ${job.status === "duplicate" ? '<p class="muted">该 PDF 对应的订单已存在，未再次调用模型。</p>' : ""}
       ${job.result ? `<p class="muted">${job.result.pageCount} 页 · ${job.result.orders.length} 笔订单${job.result.attempts.length > 1 ? " · 已完成一次备用模型复核" : ""}</p>
         ${job.result.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join("")}
         ${job.result.orders.map((order, index) => {
@@ -225,12 +227,6 @@ export class PdfImportUI {
       const overwriteTarget = job.overwriteDuplicates?.has(index) ? this.overwriteTarget(order) : null;
       if (job.overwriteDuplicates?.has(index) && !overwriteTarget)
         throw new Error("已有订单已进入仓库、已完成或存在多笔同号记录，不能覆盖。");
-      if (!job.fileId) {
-        job.fileId = "PDF-" + crypto.randomUUID();
-        try { await this.ui.fileDb("put", { id: job.fileId, blob: job.file, name: job.file.name }); }
-        catch (error) { job.fileId = null; throw error; }
-        if (generation !== this.generation) return;
-      }
       job.imageFiles ||= {};
       for (const image of job.result.images) {
         if (job.imageFiles[image.id]) continue;
@@ -241,7 +237,7 @@ export class PdfImportUI {
         if (generation !== this.generation) return;
         job.imageFiles[image.id] = fileId;
       }
-      const source = { name: job.file.name, fileId: job.fileId, sha256: job.result.sha256,
+      const source = { name: job.file.name, sha256: job.result.sha256,
         pageCount: job.result.pageCount, orderCount: job.result.orders.length, extractedAt: new Date().toISOString(),
         attempts: job.result.attempts, text: job.result.sourceText,
         issues: job.result.issues.filter((i) => i.orderIndex === index), warnings: job.result.warnings,

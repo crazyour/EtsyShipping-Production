@@ -39,7 +39,8 @@ test("PDF import preserves all items, original SKUs and source while leaving PDF
   assert.equal(saved.items[1].platformSku, "LD-389- ring bells");
   assert.equal(saved.items[0].imageFileId, "");
   assert.equal(saved.items[1].imageFileId, "");
-  assert.deepEqual(saved.attachments, [{ id: source.fileId, name: source.name, kind: "订单 PDF" }]);
+  assert.deepEqual(saved.attachments, []);
+  assert.equal(saved.source.fileId, undefined);
   assert.equal(saved.source.text, "original text");
   assert.throws(() => store.saveOrder({ ...draft }), /相同订单号/);
   const duplicateId = store.saveOrder({ ...draft, allowDuplicateOrderNumber: true });
@@ -80,7 +81,7 @@ test("overwriting a duplicate PDF order keeps its internal ID and replaces its d
   assert.equal(saved.recipient, "Updated Buyer");
   assert.equal(saved.city, "Boston");
   assert.equal(saved.items[0].title, "Updated bells");
-  assert.equal(saved.source.fileId, "PDF-NEW");
+  assert.equal(saved.source.fileId, undefined);
   assert.equal(saved.createdAt, originalCreatedAt);
   assert.equal(store.data.audit[0].action, "覆盖订单");
   assert.equal(saved.overwriteExisting, undefined);

@@ -77,10 +77,9 @@ try {
   assert.equal(await b.locator('.page-heading [data-action="export-orders"]').count(), 1);
   assert.equal(await b.locator('.page-heading [data-action="new-order"], .page-heading [data-action="goto"]').count(), 0);
   await b.waitForFunction(() => document.querySelector(".order-card img")?.naturalWidth > 0);
-  await b.locator(`.order-card [data-action="order"][data-id="${id}"]`).click();
-  await b.locator('[data-action="view-file"]').click(); await b.clock.runFor(10);
-  const download = b.getByRole("link", { name: "下载原 PDF" }); await download.waitFor();
-  assert.match(await download.getAttribute("href"), /^blob:/);
+  await b.locator(`.order-card[data-order="${id}"]`).dblclick();
+  assert.equal(await b.locator('[data-action="view-file"]').count(), 0, "saved orders do not retain original PDFs");
+  await assert.rejects(shared.service.getFile("LOCAL-PDF"), { status: 404 });
   await close(b);
   await edit(a, id); await edit(b, id);
   await a.locator("#field-recipient").fill("Device A updated buyer"); await submit(a);

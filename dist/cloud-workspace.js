@@ -1,4 +1,4 @@
-import { STORAGE_KEY, workspaceFileIds } from "./workspace-store.js";
+import { STORAGE_KEY, orderPdfFileIds, stripOrderPdfReferences, workspaceFileIds } from "./workspace-store.js";
 import { emptyWorkspace, memoryStore, sharedMethods, legacyOrders, legacyKey } from "./workspace-sharing.js";
 
 export class CloudWorkspaceStore {
@@ -72,6 +72,10 @@ export class CloudWorkspaceStore {
     if (!pending.length) return "";
     const ids = new Set(pending.map((o) => o.id));
     legacy.orders = pending;
+    for (const order of legacy.orders) {
+      if (!orderPdfFileIds(order).length) continue;
+      stripOrderPdfReferences(order);
+    }
     for (const key of ["shipments", "tasks", "returns"]) legacy[key] = legacy[key].filter((r) => ids.has(r.orderId));
     const files = new Map();
     let missing = 0;

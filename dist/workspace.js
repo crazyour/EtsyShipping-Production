@@ -1,6 +1,7 @@
 import {
   WorkspaceStore,
   orderFileIds,
+  orderPdfFileIds,
   catalogs,
   ORDER_STATES,
   ORDER_CURRENCIES,
@@ -55,15 +56,26 @@ const stockTag = (value) =>
   `<span class="tag ${value === "有货" ? "good" : "bad"}">${esc(value || "有货")}</span>`;
 const proxyPrintTypeTag = (value) =>
   `<span class="tag proxy-type-tag">${esc(value || "非库存货")}</span>`;
-const itemVariationValue = (variation, labels) => {
-  const entries = String(variation || "").split(/\r?\n|[;,，；|]/);
-  const names = labels.map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  const pattern = new RegExp(`^(?:${names})\\s*[:：]\\s*(.+)$`, "i");
-  for (const entry of entries) {
-    const match = entry.trim().match(pattern);
-    if (match?.[1]?.trim()) return match[1].trim();
-  }
-  return "未提供";
+const variationFieldLabels = [
+  "Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour",
+  "Color", "Colour", "Couleur", "颜色选择", "颜色",
+  "Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length",
+  "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度",
+  "Material", "Style", "Finish", "材质", "样式", "表面处理",
+];
+const regexEscape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const itemVariationValue = (variation, labels) => {
+  const source = String(variation || "").trim();
+  if (!source) return "未提供";
+  const requested = [...labels].sort((a, b) => b.length - a.length).map(regexEscape).join("|");
+  const known = [...new Set([...variationFieldLabels, ...labels])]
+    .sort((a, b) => b.length - a.length).map(regexEscape).join("|");
+  const pattern = new RegExp(
+    `(?:^|[\\s;,，；|/])(?:${requested})(?:\\s*[:：-]\\s*|\\s+)(.+?)(?=(?:\\r?\\n|[;；|])|(?:\\s+|\\s*[/·•]\\s*)(?:${known})(?=\\s*[:：-]|\\s)|$)`,
+    "i",
+  );
+  const value = source.match(pattern)?.[1]?.trim();
+  return value || "未提供";
 };
 const btn = (label, action, id = "", primary = false) =>
   `<button type="button" class="action-button${primary ? " primary" : ""}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
@@ -224,6 +236,7 @@ export class WorkspaceUI {
         if (generation !== this.generation) return;
         await this.migrateBrowser();
       }
+      await this.purgeStoredOrderPdfs();
       if (generation !== this.generation) return;
       this.ready = true;
       this.render();
@@ -249,6 +262,15 @@ export class WorkspaceUI {
       this.migrationNotice = `旧浏览器订单暂未迁入：${e.message} 本地原数据仍然保留，可稍后重试。`;
       this.migrationError = true;
     }
+  }
+  async purgeStoredOrderPdfs() {
+    const existing = [...new Set(this.data.orders.flatMap(orderPdfFileIds))];
+    if (!existing.length) return;
+    const result = await this.store.purgeOrderPdfs();
+    if (!this.store.cloud)
+      await Promise.allSettled(result.unusedFileIds.map((fileId) => this.localFileDb("delete", fileId)));
+    const message = `已清理 ${result.orders} 笔订单保存的原 PDF。`;
+    this.migrationNotice = this.migrationNotice ? `${this.migrationNotice} ${message}` : message;
   }
   async refreshShared() {
     if (!this.active) return;
@@ -553,7 +575,7 @@ export class WorkspaceUI {
       const items = orderItems(o), first = items[0];
       return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span></div></header>
         <div class="order-card-body">${first.imageFileId ? `<img class="product-thumb" data-image-file="${esc(first.imageFileId)}" alt="${esc(first.title)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
-        <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Color", "Colour", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "尺寸", "大小"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
+        <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
         <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${o.status === "待复核" ? btn("确认复核", "confirm-review", o.id, true) : btn("查看详情", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
@@ -744,12 +766,13 @@ export class WorkspaceUI {
           const file = pendingUploads.get(fileId);
           return this.fileDb("put", { id: fileId, blob: file, name: file.name });
         }));
+        const savedSource = source.text ? { ...source, confirmedAt: now(), confirmedBy: this.actor } : null;
+        if (savedSource) delete savedSource.fileId;
         const corrected = { ...values, ...v, ...(items ? { items } : {}),
-          attachments: values.attachments || [], ...(source.text ? { source: { ...source, confirmedAt: now(), confirmedBy: this.actor } } : {}) };
+          attachments: values.attachments || [], ...(savedSource ? { source: savedSource } : {}) };
         if (items) {
-          const baseAttachments = (values.attachments || []).filter((attachment) => attachment.kind !== "商品图片");
-          if (source.fileId && !baseAttachments.some((attachment) => attachment.id === source.fileId))
-            baseAttachments.unshift({ id: source.fileId, name: source.name, kind: "订单 PDF" });
+          const baseAttachments = (values.attachments || []).filter((attachment) =>
+            attachment.kind !== "商品图片" && attachment.kind !== "订单 PDF" && attachment.id !== source.fileId);
           corrected.attachments = [...baseAttachments, ...items.filter((item) => item.imageFileId).map((item) => ({ id: item.imageFileId, name: item.platformSku || item.title || "商品图片", kind: "商品图片" }))];
         }
         for (const f of moneyFields) if (f.type === "number" && f.key in corrected)
@@ -913,7 +936,7 @@ export class WorkspaceUI {
     this.dialogForm("删除订单",
       `<p class="confirm-copy">确定删除订单 <strong>${esc(order.externalId || order.number)}</strong>？</p>
       <p>${esc(order.store)} · ${esc(order.recipient)}</p>
-      <p class="confirm-copy">将从${this.store.cloud ? "云端共享工作区（所有设备）" : "当前浏览器"}永久删除此订单及关联的 ${related}，并清理未被其他订单使用的 PDF 和图片。此操作无法撤销。</p>`,
+      <p class="confirm-copy">将从${this.store.cloud ? "云端共享工作区（所有设备）" : "当前浏览器"}永久删除此订单及关联的 ${related}，并清理未被其他订单使用的商品图片。此操作无法撤销。</p>`,
       async () => {
         // Persist records first: if storage fails, neither the order nor its files are removed.
         const { unusedFileIds } = await this.store.deleteOrder(id);
@@ -1502,7 +1525,7 @@ export class WorkspaceUI {
       this.heading("连接与安全") +
       this.panel(
         "当前连接",
-        `<div class="panel-padding"><dl class="detail-grid"><dt>运行方式</dt><dd>Vercel / 浏览器工作台</dd><dt>当前账号</dt><dd>${esc(this.actor)}</dd><dt>当前模式</dt><dd>PDF 半自动导入，${this.store.cloud ? "管理员账号共享订单" : "本机演练"}</dd><dt>原生产服务器</dt><dd>${esc(this.meta?.upstream || "未配置")}</dd><dt>数据保存</dt><dd>${this.store.cloud ? "订单、设置、PDF 和图片均保存到服务端" : "订单与设置：localStorage；PDF 与图片：IndexedDB"}</dd><dt>账号密码</dt><dd>由 Vercel 服务端验证，不保存到本机工作区</dd></dl><p class="notice">${this.store.cloud ? "同一管理员账号在不同设备共享订单，页面每 30 秒检查更新，也可点击顶部刷新。编辑期间暂停自动刷新；旧浏览器订单会在登录时迁入，原本地数据保留。" : "当前为本机演练，资料仅保存在此浏览器；请定期导出备份。"}</p><div class="page-actions">${btn("导出备份", "backup")}${btn("打印设置", "printer")}</div></div>`,
+        `<div class="panel-padding"><dl class="detail-grid"><dt>运行方式</dt><dd>Vercel / 浏览器工作台</dd><dt>当前账号</dt><dd>${esc(this.actor)}</dd><dt>当前模式</dt><dd>PDF 半自动导入，${this.store.cloud ? "管理员账号共享订单" : "本机演练"}</dd><dt>原生产服务器</dt><dd>${esc(this.meta?.upstream || "未配置")}</dd><dt>数据保存</dt><dd>${this.store.cloud ? "订单、设置和商品图片保存到服务端；原 PDF 提取后删除" : "订单与设置：localStorage；商品图片：IndexedDB；原 PDF 不保存"}</dd><dt>账号密码</dt><dd>由 Vercel 服务端验证，不保存到本机工作区</dd></dl><p class="notice">${this.store.cloud ? "同一管理员账号在不同设备共享订单，页面每 30 秒检查更新，也可点击顶部刷新。编辑期间暂停自动刷新；旧浏览器订单会在登录时迁入，原本地数据保留。" : "当前为本机演练，资料仅保存在此浏览器；请定期导出备份。"}</p><div class="page-actions">${btn("导出备份", "backup")}${btn("打印设置", "printer")}</div></div>`,
       )
     );
   }
