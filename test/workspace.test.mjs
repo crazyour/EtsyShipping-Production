@@ -128,6 +128,7 @@ test("preparing shipment queues proxy printing and atomically deducts SKU invent
   store.review(id, "BM-01");
   const result = store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
   assert.equal(result.stockStatus, "有货");
+  assert.equal(result.proxyPrintType, "库存货");
   assert.deepEqual(result.deductions, [{ sku: "BM-01", quantity: 2 }]);
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3);
   assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, "有货");
@@ -145,6 +146,7 @@ test("preparing shipment queues proxy printing and atomically deducts SKU invent
   assert.match(shortage.shortages.join(" "), /需要 2，当前 1/);
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 1);
   assert.equal(store.data.orders.find((row) => row.id === shortageId).proxyPrintStatus, "缺货");
+  assert.equal(store.data.orders.find((row) => row.id === shortageId).proxyPrintType, "库存货");
   const bmInventory = store.data.inventory.find((row) => row.sku === "BM-01");
   store.saveCatalog("inventory", { sku: "BM-01", quantity: 5, imageFileId: bmInventory.imageFileId }, bmInventory.id);
   const refreshed = store.refreshProxyPrint();
@@ -154,6 +156,28 @@ test("preparing shipment queues proxy printing and atomically deducts SKU invent
   assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3, "refresh does not deduct available orders twice");
   assert.throws(() => store.deleteInventory(bmInventory.id), /有货订单占用/);
+});
+test("proxy printing separates non-inventory goods and lets staff switch their stock status", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  const id = store.saveOrder({ ...order, externalId: "MADE-TO-ORDER" });
+  store.review(id, "MADE-TO-ORDER-SKU");
+  const queued = store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  const proxyOrder = store.data.orders.find((row) => row.id === id);
+  assert.equal(queued.proxyPrintType, "非库存货");
+  assert.equal(proxyOrder.proxyPrintType, "非库存货");
+  assert.equal(proxyOrder.proxyPrintStatus, "缺货");
+  assert.match(proxyOrder.proxyPrintShortages.join(" "), /未建立库存/);
+  assert.equal(store.toggleProxyPrintStock(id), "有货");
+  assert.equal(store.data.orders.find((row) => row.id === id).stockStatus, "有货");
+  assert.equal(store.toggleProxyPrintStock(id), "缺货");
+
+  store.saveCatalog("inventory", { sku: "MADE-TO-ORDER-SKU", quantity: 2 });
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 1, moved: 1, deducted: 2 });
+  const refreshed = store.data.orders.find((row) => row.id === id);
+  assert.equal(refreshed.proxyPrintType, "库存货");
+  assert.equal(refreshed.proxyPrintStatus, "有货");
+  assert.throws(() => store.toggleProxyPrintStock(id), /库存货状态由系统核对/);
+  assert.equal(new WorkspaceStore(storage).data.orders.find((row) => row.id === id).proxyPrintType, "库存货");
 });
 test("inventory records can be deleted unless reserved by an in-stock order", () => {
   const store = new WorkspaceStore(memory());

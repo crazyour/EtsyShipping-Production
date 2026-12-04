@@ -145,9 +145,10 @@ try {
   assert.equal(prepared.quantity, inventoryBefore - 3);
   await navigate("proxyPrint");
   assert.match(await page.locator(".proxy-print-orders").innerText(), /BROWSER-TEST/);
-  await action("proxy-stock-filter", "缺货");
+  assert.match(await page.locator(".proxy-filter-panel").innerText(), /库存货[\s\S]*非库存货/);
+  await action("proxy-stock-filter", "库存货|缺货");
   assert.doesNotMatch(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
-  await action("proxy-stock-filter", "有货");
+  await action("proxy-stock-filter", "库存货|有货");
   assert.match(await page.locator(".proxy-print-orders").innerText(), /BROWSER-TEST/);
   await action("refresh-proxy-print");
   assert.match(await page.locator("#workDialog").innerText(), /不会重复扣减/);
