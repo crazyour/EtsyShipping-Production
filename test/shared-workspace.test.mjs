@@ -99,18 +99,21 @@ test("shared workspaces persist manual stock switches for non-inventory proxy or
   const { service } = sharedFixture();
   let saved = await service.mutate(operation("saveOrder", [{ ...exampleOrder, externalId: "NON-STOCK" }]), "admin");
   const id = saved.result;
-  saved = await service.mutate(operation("review", [id, "NON-STOCK-SKU"], 1), "admin");
-  saved = await service.mutate(operation("createShipment", [id, { preset: "P-01", warehouse: "东京仓", weight: 180 }], 2), "admin");
+  saved = await service.mutate(operation("saveCatalog", ["customsCategories", { name: "测试品类", englishName: "Test goods", hsCode: "9999990000", material: "Metal", usage: "Decoration", value: 10, currency: "USD" }], 1), "admin");
+  const customsCategoryId = saved.data.customsCategories[0].id;
+  saved = await service.mutate(operation("review", [id, "NON-STOCK-SKU"], 2), "admin");
+  saved = await service.mutate(operation("createShipment", [id, { preset: "P-01", warehouse: "东京仓", weight: 180, customsCategoryId }], 3), "admin");
   assert.equal(saved.result.proxyPrintType, "非库存货");
   assert.equal(saved.data.orders.find((row) => row.id === id).proxyPrintStatus, "缺货");
-  saved = await service.mutate(operation("toggleProxyPrintStock", [id], 3), "admin");
+  saved = await service.mutate(operation("toggleProxyPrintStock", [id], 4), "admin");
   assert.equal(saved.result, "有货");
   assert.equal(saved.data.orders.find((row) => row.id === id).proxyPrintStatus, "有货");
 });
 test("legacy migration merges independent browsers, skips examples, remaps IDs and never resurrects deletions", async () => {
   const { service } = sharedFixture(), legacyA = memoryStore(seedWorkspace(), "admin"), legacyB = memoryStore(seedWorkspace(), "admin");
   const id = legacyA.saveOrder({ ...exampleOrder, externalId: "A" });
-  legacyA.review(id, "BM-01"); legacyA.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  legacyA.saveCatalog("customsCategories", { name: "测试品类", englishName: "Test goods", hsCode: "9999990000", material: "Metal", usage: "Decoration", value: 10, currency: "USD" });
+  legacyA.review(id, "BM-01"); legacyA.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180, customsCategoryId: legacyA.data.customsCategories[0].id });
   legacyB.saveOrder({ ...exampleOrder, externalId: "B" });
   legacyB.data.orders.find((o) => o.externalId === "B").id = id;
   let saved = await service.mutate(operation("migrate", [legacyA.data]), "admin");

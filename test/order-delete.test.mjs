@@ -7,13 +7,17 @@ const memory = () => ({ value: null, getItem() { return this.value; }, setItem(_
 const draft = (externalId) => ({ externalId, store: "Test Shop", recipient: "Example Buyer", country: "US",
   city: "Seattle", postal: "98101", address: "100 Example Street", product: "Bookmark", quantity: 1,
   amount: 12, currency: "USD", weight: 180, stockStatus: "有货" });
+const prepareCustoms = (store) => {
+  store.saveCatalog("customsCategories", { name: "测试品类", englishName: "Test goods", hsCode: "9999990000", material: "Metal", usage: "Decoration", value: 10, currency: "USD" });
+  return store.data.customsCategories[0].id;
+};
 
 test("deleting a shipped order removes its related records, preserves other data and survives reload", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const before = structuredClone(store.data);
   const id = store.saveOrder(draft("DELETE-TEST"));
   store.review(id, "BM-01");
-  store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180, customsCategoryId: prepareCustoms(store) });
   const task = store.data.tasks.find((row) => row.orderId === id);
   store.advanceTask(task.id); store.advanceTask(task.id);
   store.advanceTask(task.id, { weight: 180 });

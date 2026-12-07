@@ -78,6 +78,16 @@ try {
   await submit();
   assert.match(await page.locator("#pageContent").innerText(), /浏览器精细雕刻/);
   assert.ok(await page.locator('[data-action="delete-craft-category"]').count() >= 2);
+  await action("catalog", "customsCategories");
+  await action("new-catalog", "customsCategories");
+  await fill({
+    name: "金属装饰品", englishName: "Metal decoration", hsCode: "9999990000",
+    material: "Iron", usage: "Wall Decor", value: 12,
+    manufacturerId: "MFR-BROWSER", euMPid: "gb-bxg", euNsPid: "bxg-ty", euSPid: "STD-TEST",
+  });
+  await page.locator("#field-currency").selectOption("USD");
+  await submit();
+  assert.match(await page.locator("#pageContent").innerText(), /金属装饰品/);
   await navigate("upload");
   await action("pdf-manual");
   await fill({
@@ -97,6 +107,7 @@ try {
   await firstItem.locator('[data-item-field="quantity"]').fill("2");
   await firstItem.locator('[data-item-field="sku"]').fill("BM-01");
   await firstItem.locator('[data-item-field="variation"]').fill("Size: 10 cm; Color: Gold");
+  await firstItem.locator('[data-item-field="customization"]').fill("Engrave: Browser Buyer");
   await firstItem.locator("[data-item-image-upload]").setInputFiles({
     name: "bookmark.png",
     mimeType: "image/png",
@@ -132,7 +143,7 @@ try {
   await navigate("orders");
   assert.equal(await page.locator('[data-action="new-craft-category"]').count(), 0);
   assert.equal(await page.locator('[data-action="craft-filter"][data-id="浏览器精细雕刻"]').count(), 1);
-  assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .product-thumb`).evaluate((image) => getComputedStyle(image).width), "112px");
+  assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .product-thumb`).first().evaluate((image) => getComputedStyle(image).width), "112px");
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .order-card-images figure`).count(), 2);
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .order-card-images img`).count(), 2);
   await action("craft-filter", "浏览器雕刻工艺");
@@ -144,13 +155,20 @@ try {
   await action("select", orderId);
   const inventoryBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory.find((row) => row.sku === "BM-01").quantity);
   await action("shipping-draft", orderId);
+  assert.match(await page.locator("#workDialog").innerText(), /Engrave: Browser Buyer/);
+  await page.locator("#field-customsCategoryId").selectOption({ label: "金属装饰品 · 9999990000" });
+  await page.locator("#field-vatTaxId").fill("VAT-BROWSER-001");
+  assert.match(await page.locator("#customsCategoryPreview").innerText(), /9999990000[\s\S]*gb-bxg/);
   await page.locator("#workForm input[type=checkbox]").check();
   await submit();
   const prepared = await page.evaluate((id) => {
     const data = JSON.parse(localStorage.getItem("etsyshipping.workspace.v1"));
-    return { order: data.orders.find((row) => row.id === id), quantity: data.inventory.find((row) => row.sku === "BM-01").quantity };
+    const shipment = data.shipments.find((row) => row.orderId === id);
+    return { order: data.orders.find((row) => row.id === id), shipment, quantity: data.inventory.find((row) => row.sku === "BM-01").quantity };
   }, orderId);
   assert.equal(prepared.order.proxyPrintStatus, "有货");
+  assert.equal(prepared.order.taxId, "VAT-BROWSER-001");
+  assert.equal(prepared.shipment.customsDeclaration.hsCode, "9999990000");
   assert.equal(prepared.quantity, inventoryBefore - 3);
   await navigate("proxyPrint");
   assert.match(await page.locator(".proxy-print-orders").innerText(), /BROWSER-TEST/);

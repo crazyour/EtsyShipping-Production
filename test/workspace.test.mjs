@@ -17,6 +17,18 @@ const memory = () => ({
     this.value = v;
   },
 });
+const shipmentValues = (store, extra = {}) => {
+  let category = store.data.customsCategories.find((row) => row.name === "测试报关品类");
+  if (!category) {
+    store.saveCatalog("customsCategories", {
+      name: "测试报关品类", englishName: "Test goods", hsCode: "9999990000",
+      material: "Metal", usage: "Decoration", value: 10, currency: "USD",
+      manufacturerId: "MFR-TEST", euMPid: "M-TEST", euNsPid: "NS-TEST", euSPid: "S-TEST",
+    });
+    category = store.data.customsCategories.find((row) => row.name === "测试报关品类");
+  }
+  return { preset: "P-01", warehouse: "东京仓", weight: 180, customsCategoryId: category.id, ...extra };
+};
 const order = {
   store: "Hana Metal",
   externalId: "TEST-001",
@@ -38,15 +50,16 @@ test("order → review → shipment → warehouse → Etsy return persists acros
     s = new WorkspaceStore(storage);
   const id = s.saveOrder(order);
   s.review(id, "BM-01");
-  s.createShipment(id, {
-    preset: "P-01",
-    warehouse: "东京仓",
-    weight: 180,
-    fee: 24,
-  });
+  s.createShipment(id, shipmentValues(s, { fee: 24, vatTaxId: "VAT-TEST-001" }));
   const task = s.data.tasks.find((t) => t.orderId === id),
     shipment = s.data.shipments.find((x) => x.orderId === id);
   assert.match(shipment.tracking, /^DEMO-/);
+  assert.equal(shipment.vatTaxId, "VAT-TEST-001");
+  assert.deepEqual(
+    { name: shipment.customsDeclaration.name, hsCode: shipment.customsDeclaration.hsCode, euMPid: shipment.customsDeclaration.euMPid },
+    { name: "测试报关品类", hsCode: "9999990000", euMPid: "M-TEST" },
+  );
+  assert.equal(s.data.orders.find((o) => o.id === id).taxId, "VAT-TEST-001");
   assert.equal(s.data.orders.find((o) => o.id === id).status, "仓库处理中");
   s.advanceTask(task.id);
   s.advanceTask(task.id);
@@ -77,18 +90,24 @@ test("order → review → shipment → warehouse → Etsy return persists acros
     true,
   );
 });
+test("shipment requires an enabled customs category", () => {
+  const store = new WorkspaceStore(memory());
+  const id = store.saveOrder({ ...order, externalId: "CUSTOMS-REQUIRED" });
+  store.review(id, "BM-01");
+  assert.throws(
+    () => store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 }),
+    /报关品类/,
+  );
+});
 test("invalid state transitions do not write or partially mutate records", () => {
   const storage = memory(),
     s = new WorkspaceStore(storage);
+  shipmentValues(s);
   const id = s.saveOrder(order);
   const before = storage.value;
   assert.throws(
     () =>
-      s.createShipment(id, {
-        preset: "P-01",
-        warehouse: "东京仓",
-        weight: 180,
-      }),
+      s.createShipment(id, shipmentValues(s)),
     /复核/,
   );
   assert.equal(storage.value, before);
@@ -97,14 +116,10 @@ test("invalid state transitions do not write or partially mutate records", () =>
   s.review(id, "BM-01");
   assert.throws(
     () =>
-      s.createShipment(id, {
-        preset: "P-01",
-        warehouse: "东京仓",
-        weight: 3000,
-      }),
+      s.createShipment(id, shipmentValues(s, { weight: 3000 })),
     /上限/,
   );
-  s.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  s.createShipment(id, shipmentValues(s));
   const ship = s.data.shipments.find((x) => x.orderId === id);
   assert.throws(
     () => s.tracking(ship.id, { text: "提前签收", status: "已签收" }),
@@ -126,13 +141,13 @@ test("preparing shipment queues proxy printing and atomically deducts SKU invent
   store.saveCatalog("inventory", { sku: inventory.sku, quantity: 5, imageFileId: inventory.imageFileId }, inventory.id);
   const id = store.saveOrder({ ...order, externalId: "INVENTORY-OK" });
   store.review(id, "BM-01");
-  const result = store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  const result = store.createShipment(id, shipmentValues(store));
   assert.equal(result.stockStatus, "有货");
   assert.equal(result.proxyPrintType, "库存货");
   assert.deepEqual(result.deductions, [{ sku: "BM-01", quantity: 2 }]);
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3);
   assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, "有货");
-  assert.throws(() => store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 }), /复核/);
+  assert.throws(() => store.createShipment(id, shipmentValues(store)), /复核/);
   const shipment = store.data.shipments.find((row) => row.orderId === id);
   store.cancelShipment(shipment.id, "重新选择物流");
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 5);
@@ -141,7 +156,7 @@ test("preparing shipment queues proxy printing and atomically deducts SKU invent
   store.saveCatalog("inventory", { sku: "BM-01", quantity: 1, imageFileId: inventory.imageFileId }, inventory.id);
   const shortageId = store.saveOrder({ ...order, externalId: "INVENTORY-SHORT" });
   store.review(shortageId, "BM-01");
-  const shortage = store.createShipment(shortageId, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  const shortage = store.createShipment(shortageId, shipmentValues(store));
   assert.equal(shortage.stockStatus, "缺货");
   assert.match(shortage.shortages.join(" "), /需要 2，当前 1/);
   assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 1);
@@ -161,7 +176,7 @@ test("proxy printing separates non-inventory goods and lets staff switch their s
   const storage = memory(), store = new WorkspaceStore(storage);
   const id = store.saveOrder({ ...order, externalId: "MADE-TO-ORDER" });
   store.review(id, "MADE-TO-ORDER-SKU");
-  const queued = store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+  const queued = store.createShipment(id, shipmentValues(store));
   const proxyOrder = store.data.orders.find((row) => row.id === id);
   assert.equal(queued.proxyPrintType, "非库存货");
   assert.equal(proxyOrder.proxyPrintType, "非库存货");

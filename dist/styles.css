@@ -649,6 +649,28 @@ tbody tr.selected-row {
   gap: 16px;
   margin: 20px 0;
 }
+.shipping-review-section,
+.customs-profile-preview {
+  margin: 20px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+.shipping-review-section > h3,
+.customs-profile-preview > h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.shipping-review-section .shipping-products {
+  margin-bottom: 0;
+}
+.customs-declaration-grid {
+  margin: 0;
+}
+.proxy-stock-rule {
+  margin-bottom: 16px;
+}
 .shipping-product {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
@@ -1157,6 +1179,15 @@ dialog::backdrop {
 }
 .print-sheet .detail-grid {
   grid-template-columns: 80px 1fr;
+}
+.print-customs {
+  margin: 18px 0;
+  padding: 14px;
+  border: 1px solid #94a3b8;
+  break-inside: avoid;
+}
+.print-customs h3 {
+  margin: 0 0 12px;
 }
 .picking-order-header {
   display: flex;

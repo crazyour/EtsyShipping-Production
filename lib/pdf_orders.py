@@ -63,6 +63,7 @@ Preserve original order numbers, SKU whitespace, names, addresses, postal codes 
 Use ISO 3166-1 alpha-2 country codes when the country is unambiguous. Normalize dates to
 YYYY-MM-DD. Keep the deadline separate from the order date; neither proves shipment.
 Do not translate names/addresses or invent a phone number, customs value, HS code or weight.
+Put any buyer VAT, IOSS or other tax identification number explicitly shown on the order in taxId.
 If a city/state/postal line is repeated, parse it once, keep the full postal code and put only
 the street/building/unit in address/address2. Do not silently drop apartment information.
 discount is a positive deduction amount. Prices are numeric, currency is the 3-letter code.

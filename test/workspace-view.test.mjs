@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
+import { customsDeclarationDetails, itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
 
 test("order cards read inline size and color fields from extracted variation text", () => {
   const variation = "Material Steel Primary Color Rust Size 25 x 18 cm Finish Matte";
@@ -58,4 +58,17 @@ test("picking slips retain platform and business order numbers", () => {
   assert.match(html, />0012345678</);
   assert.match(html, /业务单号：ETSY-0012345678/);
   assert.doesNotMatch(pickingOrderHeader({ number: "ORDER-ONLY" }), /业务单号/);
+});
+
+test("customs declaration details keep VAT, HS code and EU identifiers", () => {
+  assert.deepEqual(customsDeclarationDetails({
+    name: "壁挂饰品", englishName: "Wall Decor", hsCode: "7211900000",
+    material: "铁", usage: "Wall Decor", value: 1.02, currency: "USD",
+    manufacturerId: "MFR-1", euMPid: "gb-bxg", euNsPid: "bxg-ty", euSPid: "STD-1",
+  }, "VAT-001"), [
+    ["VAT / 税号", "VAT-001"], ["报关品类", "壁挂饰品"], ["英文申报名", "Wall Decor"],
+    ["海关编码", "7211900000"], ["材质", "铁"], ["用途", "Wall Decor"],
+    ["申报金额", "1.02 USD"], ["制造商识别码", "MFR-1"], ["欧盟 M-PID", "gb-bxg"],
+    ["欧盟 NS-PID", "bxg-ty"], ["欧盟 S-PID", "STD-1"],
+  ]);
 });

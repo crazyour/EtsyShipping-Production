@@ -8,6 +8,14 @@ const extracted = () => ({ externalId: "PDF-TEST", store: "Test Shop", recipient
   items: [{ title: "Door bells", sku: "LD-443-6-bells", variation: "Gold", quantity: 4, unitPrice: 14.99, sourcePage: 1, imageId: "pic1" },
           { title: "Temple bells", sku: "LD-389- ring bells", variation: null, quantity: 3, unitPrice: 14.99, sourcePage: 1, imageId: "pic2" }] });
 const source = { fileId: "PDF-001", name: "example.pdf", sha256: "sample-hash", text: "original text", orderCount: 1 };
+const shipmentValues = (store, weight) => {
+  let category = store.data.customsCategories[0];
+  if (!category) {
+    store.saveCatalog("customsCategories", { name: "测试品类", englishName: "Test goods", hsCode: "9999990000", material: "Metal", usage: "Decoration", value: 10, currency: "USD" });
+    category = store.data.customsCategories[0];
+  }
+  return { preset: "P-01", warehouse: "东京仓", weight, customsCategoryId: category.id };
+};
 test("PDF upload requires an existing category and keeps it with the upload job", async () => {
   const host = {
     apiAdmin: true,
@@ -121,7 +129,7 @@ test("PDF business numbers retain leading zeros, follow corrections and update l
   assert.notEqual(other, id, "an explicitly confirmed duplicate gets its own internal ID");
   assert.equal(store.data.orders.find((o) => o.id === other).allowDuplicateOrderNumber, undefined);
   store.review(id, ["BM-01", "NP-01"]);
-  store.createShipment(id, { preset: "P-01", warehouse: "东京仓", weight: 500 });
+  store.createShipment(id, shipmentValues(store, 500));
   const legacy = JSON.parse(storage.value);
   legacy.orders.find((o) => o.id === id).number = "ZY-DE571906";
   const expected = structuredClone(legacy);
@@ -248,8 +256,8 @@ test("blank and uncatalogued SKUs can be saved and reviewed without invented cat
   assert.equal(reloaded.data.orders.find((o) => o.id === third).weight, 950);
   for (const id of [first, second, third, fourth]) assert.equal(reloaded.data.orders.find((o) => o.id === id).status, "待选物流");
   assert.deepEqual(reloaded.data.skus, beforeCatalog);
-  assert.throws(() => store.createShipment(first, { preset: "P-01", warehouse: "东京仓", weight: 0 }), /重量/);
-  assert.doesNotThrow(() => store.createShipment(first, { preset: "P-01", warehouse: "东京仓", weight: 950 }));
+  assert.throws(() => store.createShipment(first, shipmentValues(store, 0)), /重量/);
+  assert.doesNotThrow(() => store.createShipment(first, shipmentValues(store, 950)));
 });
 test("invalid item edits and missing order total cannot silently save zero or partial records", () => {
   const store = new WorkspaceStore(memory()), draft = draftFromExtraction(extracted(), source, {});

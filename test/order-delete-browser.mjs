@@ -37,9 +37,11 @@ try {
     const second = store.saveOrder({ ...draft, externalId: "DELETE-SECOND" });
     const shipping = store.saveOrder({ ...draft, externalId: "DELETE-SHIPPING",
       items: [{ ...draft.items[0], imageFileId: "" }], source: {} });
+    store.saveCatalog("customsCategories", { name: "测试品类", englishName: "Test goods", hsCode: "9999990000", material: "Metal", usage: "Decoration", value: 10, currency: "USD" });
+    const customsCategoryId = store.data.customsCategories[0].id;
     store.review(shipping, ["BM-01"]);
     store.review(second, ["BM-01"]);
-    store.createShipment(second, { preset: "P-01", warehouse: "东京仓", weight: 180 });
+    store.createShipment(second, { preset: "P-01", warehouse: "东京仓", weight: 180, customsCategoryId });
     const task = store.data.tasks.find((t) => t.orderId === second);
     store.advanceTask(task.id); store.advanceTask(task.id); store.advanceTask(task.id, { weight: 180 });
     store.advanceTask(task.id, { printed: true }); store.advanceTask(task.id, { confirmed: true });

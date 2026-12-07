@@ -40,6 +40,25 @@ const esc = (v) =>
         c
       ],
   );
+export const customsDeclarationDetails = (declaration = {}, vatTaxId = "") => [
+  ["VAT / 税号", vatTaxId],
+  ["报关品类", declaration.name],
+  ["英文申报名", declaration.englishName],
+  ["海关编码", declaration.hsCode],
+  ["材质", declaration.material],
+  ["用途", declaration.usage],
+  ["申报金额", declaration.value === undefined || declaration.value === "" ? "" : `${declaration.value} ${declaration.currency || ""}`.trim()],
+  ["制造商识别码", declaration.manufacturerId],
+  ["欧盟 M-PID", declaration.euMPid],
+  ["欧盟 NS-PID", declaration.euNsPid],
+  ["欧盟 S-PID", declaration.euSPid],
+].filter(([, value]) => String(value ?? "").trim());
+const customsDeclarationGrid = (declaration, vatTaxId = "") => {
+  const details = customsDeclarationDetails(declaration, vatTaxId);
+  return details.length
+    ? `<dl class="detail-grid customs-declaration-grid">${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl>`
+    : '<p class="muted">尚未选择报关品类。</p>';
+};
 const date = (v) =>
   v
     ? new Date(v).toLocaleString("zh-CN", {
@@ -686,7 +705,7 @@ export class WorkspaceUI {
         ? `${selectedStatus || "全部状态"} · 状态由库存 SKU 和数量自动核对`
         : "按库存 SKU 匹配结果显示库存货与非库存货";
     return this.heading("代打单", btn("刷新代打单", "refresh-proxy-print", "", true)) +
-      `<div class="orders-layout proxy-print-layout">${filters}${this.panel(
+      `<div class="notice proxy-stock-rule">库存货按 SKU 是否已录入库存系统判断；数量不足仍属于库存货，并停留在“缺货”。补充对应 SKU 库存后点击“刷新代打单”，系统才会扣减库存并自动转入“有货”。只有非库存货可以手动切换状态。</div><div class="orders-layout proxy-print-layout">${filters}${this.panel(
         "代打单列表",
         this.toolbar(`<span class="muted" role="status" aria-live="polite">${esc(description)} · 共 ${rows.length} 笔</span>`) + this.proxyPrintOrders(rows),
       )}</div>`;
@@ -718,7 +737,7 @@ export class WorkspaceUI {
       field("phone", "联系电话"),
       field("email", "电子邮箱", "email"),
       field("company", "公司"),
-      field("taxId", "税号"),
+      field("taxId", "VAT / 税号"),
       field("product", "商品名称", "text", { required: true }),
       field("quantity", "数量", "number", { min: 1, required: true }),
       field("sku", "SKU（可选）"),
@@ -893,7 +912,7 @@ export class WorkspaceUI {
     const o = this.data.orders.find((o) => o.id === id);
     if (!o) return;
     const items = orderItems(o);
-    const address = [["收件人", o.recipient], ["电话", o.phone], ["国家 / 地区", o.countryName || o.country], ["州 / 省", o.state], ["城市", o.city], ["区 / 县", o.district], ["地址 1", o.address], ["地址 2", o.address2], ["邮编", o.postal], ["公司", o.company], ["税号", o.taxId]];
+    const address = [["收件人", o.recipient], ["电话", o.phone], ["国家 / 地区", o.countryName || o.country], ["州 / 省", o.state], ["城市", o.city], ["区 / 县", o.district], ["地址 1", o.address], ["地址 2", o.address2], ["邮编", o.postal], ["公司", o.company], ["VAT / 税号", o.taxId]];
     const steps = ["待复核", "待选物流", "仓库处理中", "已发货"];
     const step = steps.indexOf(o.status);
     const shipment = this.data.shipments.find((s) => s.orderId === id && s.status !== "已取消");
@@ -1121,9 +1140,24 @@ export class WorkspaceUI {
   }
   shippingDraft(id) {
     const o = this.data.orders.find((o) => o.id === id);
+    const customsCategories = this.data.customsCategories.filter((category) => category.enabled);
+    const customsOptions = [["", "请选择报关品类"], ...customsCategories.map((category) => [category.id, `${category.name} · ${category.hsCode}`])];
+    const initialCustoms = customsCategories.length === 1 ? customsCategories[0].id : "";
     this.dialogForm(
       "发货草稿 · " + o.number,
-      `<p class="notice">确认后会核对每件商品的 SKU 库存。库存全部充足时立即扣减并加入“有货”；否则加入“缺货”且不扣库存。</p>${fields([field("preset", "物流方案", "select", { options: this.data.presets.filter((p) => p.enabled).map((p) => [p.id, p.name]), required: true }), field("warehouse", "发货仓库", "select", { options: this.data.warehouses.filter((w) => w.enabled).map((w) => w.name), required: true }), field("weight", "包裹重量(g)", "number", { min: 1, required: true }), field("fee", "演练运费(CNY)", "number", { min: 0 })], { weight: o.weight, fee: 0 })}<label class="check-label"><input type="checkbox" required>已核对目的国、商品 SKU、数量及库存扣减规则</label>`,
+      `<p class="notice">确认后会核对每件商品的 SKU 库存。SKU 已录入库存系统但数量不足时仍归为“库存货 / 缺货”，且暂不扣库存；补充库存并刷新后才自动扣减并转入“有货”。</p>
+      <section class="shipping-review-section" aria-labelledby="shippingProductReview"><h3 id="shippingProductReview">商品、规格与定制内容（打单前核对）</h3>${this.shippingProducts(o)}</section>
+      ${!customsCategories.length ? '<p class="notice" role="alert">还没有可用的报关品类。请先到“业务设置 → 报关品类”维护海关编码和欧盟代码。</p>' : ""}
+      ${fields([
+        field("preset", "物流方案", "select", { options: this.data.presets.filter((p) => p.enabled).map((p) => [p.id, p.name]), required: true }),
+        field("warehouse", "发货仓库", "select", { options: this.data.warehouses.filter((w) => w.enabled).map((w) => w.name), required: true }),
+        field("weight", "包裹重量(g)", "number", { min: 1, required: true }),
+        field("fee", "演练运费(CNY)", "number", { min: 0 }),
+        field("customsCategoryId", "报关品类", "select", { options: customsOptions, required: true }),
+        field("vatTaxId", "VAT / 税号"),
+      ], { weight: o.weight, fee: 0, customsCategoryId: initialCustoms, vatTaxId: o.taxId || "" })}
+      <section class="customs-profile-preview" id="customsCategoryPreview" aria-live="polite"></section>
+      <label class="check-label"><input type="checkbox" required>已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则</label>`,
       async (v) => {
         const result = await this.store.createShipment(id, v);
         this.toast(result.stockStatus === "有货"
@@ -1131,7 +1165,23 @@ export class WorkspaceUI {
           : "已加入代打单（缺货），库存未扣减");
       },
       "创建演练物流单",
+      true,
     );
+    queueMicrotask(() => {
+      const form = this.dialog.querySelector("#workForm");
+      const select = form?.querySelector("#field-customsCategoryId");
+      const preview = form?.querySelector("#customsCategoryPreview");
+      if (!select || !preview) return;
+      const renderCustoms = () => {
+        const selected = customsCategories.find((category) => category.id === select.value);
+        preview.innerHTML = selected
+          ? `<h3>本单报关信息</h3>${customsDeclarationGrid(selected)}`
+          : '<p class="muted">选择报关品类后，这里会显示海关编码、材质、用途和欧盟代码。</p>';
+      };
+      select.addEventListener("change", renderCustoms);
+      renderCustoms();
+      this.hydrateImages(form);
+    });
   }
   warehouse() {
     const rows = this.data.tasks.filter(
@@ -1229,7 +1279,11 @@ export class WorkspaceUI {
     const products = picking
       ? `<section class="picking-products" aria-label="拣货商品与信息">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<article class="picking-product"><img class="picking-image" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图"><div class="picking-details"><h3>${esc(item.title || "未命名商品")}</h3><dl><div><dt>数量</dt><dd>${esc(item.quantity || 0)}</dd></div><div><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd></div><div><dt>规格 / 尺寸</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></div><div><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl></div></article>`).join("")}</section>`
       : table(["SKU", "商品名称", "规格", "定制内容", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td class="item-specification">${esc(i.variation?.trim() ? i.variation : "—")}</td><td class="item-customization">${esc(i.customization?.trim() ? i.customization : "—")}</td><td>${i.quantity}</td></tr>`));
-    const content = picking ? orderHeader + products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
+    const declaration = shipment?.customsDeclaration;
+    const customsBlock = declaration
+      ? `<section class="print-customs"><h3>报关与税务信息</h3>${customsDeclarationGrid(declaration, shipment.vatTaxId || o.taxId)}</section>`
+      : "";
+    const content = picking ? orderHeader + products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${customsBlock}${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
     const html = `<div id="printSheet" class="print-sheet${picking ? " picking-sheet" : ""}">${content}</div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}${picking ? "" : '<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p>'}</div>`;
     const printMeta = picking ? "" : `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;
     const printable = html.replace(
@@ -1322,7 +1376,7 @@ export class WorkspaceUI {
     if (!s) return;
     this.dialogForm(
       "物流详情 · " + s.tracking,
-      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd></dl><div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
+      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd></dl>${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
       null,
       "",
       true,
@@ -1358,7 +1412,7 @@ export class WorkspaceUI {
     return (
       this.heading("业务设置") +
       this.catalogTabs(
-        ["craftCategories", "stores", "warehouses", "presets", "skus", "templates", "prices"],
+        ["craftCategories", "stores", "warehouses", "presets", "skus", "customsCategories", "templates", "prices"],
         key,
       ) +
       this.catalog(key)

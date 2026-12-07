@@ -79,6 +79,7 @@ function syncPdfOrderNumbers(data) {
 function syncOrderDefaults(data) {
   if (!data || typeof data !== "object") return;
   if (!Array.isArray(data.inventory)) data.inventory = [];
+  if (!Array.isArray(data.customsCategories)) data.customsCategories = [];
   if (!Array.isArray(data.craftCategories))
     data.craftCategories = [{ id: "CRAFT-UNCATEGORIZED", name: "未分类", parentId: "", notes: "旧订单及尚未归类的订单", enabled: true }];
   for (const category of data.craftCategories)
@@ -179,6 +180,24 @@ export const catalogs = {
     fields: [
       field("sku", "SKU", "text", { required: true }),
       field("quantity", "库存数量", "number", { min: 0, required: true }),
+    ],
+  },
+  customsCategories: {
+    title: "报关品类",
+    singular: "报关品类",
+    fields: [
+      field("name", "中文名称", "text", { required: true }),
+      field("englishName", "英文名称", "text", { required: true }),
+      field("hsCode", "海关编码", "text", { required: true }),
+      field("material", "材质", "text", { required: true }),
+      field("usage", "用途", "text", { required: true }),
+      field("value", "默认申报金额", "number", { min: 0, required: true }),
+      field("currency", "申报币种", "select", { options: ["USD", "CNY", "EUR", "GBP", "JPY"], required: true }),
+      field("manufacturerId", "制造商识别码"),
+      field("euMPid", "欧盟 M-PID"),
+      field("euNsPid", "欧盟 NS-PID"),
+      field("euSPid", "欧盟 S-PID"),
+      field("notes", "备注", "textarea"),
     ],
   },
   templates: {
@@ -501,6 +520,7 @@ export function seedWorkspace() {
       { id: "INV-03", sku: "EK-01", quantity: 100, imageFileId: "", updatedAt: timestamp },
       { id: "INV-04", sku: "LT-01", quantity: 100, imageFileId: "", updatedAt: timestamp },
     ],
+    customsCategories: [],
     templates: [
       {
         id: "TPL-01",
@@ -634,6 +654,16 @@ export class WorkspaceStore {
       new Set(data.inventory.map((row) => row.sku)).size !== data.inventory.length
     )
       throw new Error("库存 SKU 或数量数据无效。");
+    if (
+      data.customsCategories.some((row) =>
+        [row.name, row.englishName, row.hsCode, row.material, row.usage, row.currency]
+          .some((value) => typeof value !== "string" || !value.trim()) ||
+        !Number.isFinite(Number(row.value)) || Number(row.value) < 0 ||
+        !["USD", "CNY", "EUR", "GBP", "JPY"].includes(row.currency),
+      ) ||
+      new Set(data.customsCategories.map((row) => row.name)).size !== data.customsCategories.length
+    )
+      throw new Error("报关品类名称、海关编码或申报资料无效。");
     for (const order of data.orders) {
       if (order.items !== undefined && (!Array.isArray(order.items) || !order.items.length ||
           order.items.some((i) => !i || typeof i.title !== "string" || !i.title.trim() || !Number.isInteger(i.quantity) || i.quantity < 1) ||
@@ -645,7 +675,14 @@ export class WorkspaceStore {
         (s) =>
           !Array.isArray(s.events) ||
           !Number.isFinite(s.weight) ||
-          !Number.isFinite(s.fee),
+          !Number.isFinite(s.fee) ||
+          (s.customsDeclaration !== undefined &&
+            (!s.customsDeclaration ||
+              [s.customsDeclaration.name, s.customsDeclaration.englishName, s.customsDeclaration.hsCode,
+                s.customsDeclaration.material, s.customsDeclaration.usage, s.customsDeclaration.currency]
+                .some((value) => typeof value !== "string" || !value.trim()) ||
+              !Number.isFinite(Number(s.customsDeclaration.value)) ||
+              Number(s.customsDeclaration.value) < 0)),
       ) ||
       data.tasks.some(
         (t) =>
@@ -889,10 +926,15 @@ export class WorkspaceStore {
     return this.commit("创建演练物流单", orderId, (d) => {
       const o = d.orders.find((o) => o.id === orderId);
       const p = d.presets.find((p) => p.id === values.preset && p.enabled);
+      const customsCategory = d.customsCategories.find(
+        (category) => category.id === values.customsCategoryId && category.enabled,
+      );
       if (!o || o.status !== "待选物流") throw new Error("请先完成订单复核。");
       if (!p) throw new Error("请选择已启用的物流方案。");
       if (!d.warehouses.some((w) => w.name === values.warehouse && w.enabled))
         throw new Error("请选择已启用的发货仓库。");
+      if (!customsCategory)
+        throw new Error("请选择已启用的报关品类；请先到业务设置维护海关编码和欧盟代码。");
       const weight = Number(values.weight);
       if (!Number.isFinite(weight) || weight <= 0)
         throw new Error("包裹重量必须大于零。");
@@ -903,6 +945,8 @@ export class WorkspaceStore {
         throw new Error("运费不能小于零。");
       if (p.weightLimit && weight > Number(p.weightLimit))
         throw new Error("包裹重量超过当前渠道上限。");
+      const vatTaxId = String(values.vatTaxId || "").trim();
+      if (vatTaxId.length > 500) throw new Error("VAT / 税号不能超过 500 个字符。");
       if (
         p.countries &&
         !p.countries
@@ -921,6 +965,21 @@ export class WorkspaceStore {
         warehouse: values.warehouse,
         weight,
         fee: Number(values.fee) || 0,
+        vatTaxId,
+        customsCategoryId: customsCategory.id,
+        customsDeclaration: {
+          name: customsCategory.name,
+          englishName: customsCategory.englishName,
+          hsCode: customsCategory.hsCode,
+          material: customsCategory.material,
+          usage: customsCategory.usage,
+          value: Number(customsCategory.value),
+          currency: customsCategory.currency,
+          manufacturerId: customsCategory.manufacturerId || "",
+          euMPid: customsCategory.euMPid || "",
+          euNsPid: customsCategory.euNsPid || "",
+          euSPid: customsCategory.euSPid || "",
+        },
         tracking: uid("DEMO"),
         status: "待交运",
         createdAt: now(),
@@ -944,6 +1003,7 @@ export class WorkspaceStore {
         createdAt: now(),
       });
       o.status = "仓库处理中";
+      o.taxId = vatTaxId;
       o.stockStatus = stockStatus;
       o.proxyPrintStatus = stockStatus;
       o.proxyPrintType = proxyPrintType;
@@ -1119,6 +1179,14 @@ export class WorkspaceStore {
         sku: String(values.sku || "").trim(),
         quantity: Number(values.quantity),
         imageFileId: String(values.imageFileId || ""),
+      };
+    if (key === "customsCategories")
+      values = {
+        ...values,
+        value: Number(values.value),
+        name: String(values.name || "").trim(),
+        englishName: String(values.englishName || "").trim(),
+        hsCode: String(values.hsCode || "").trim(),
       };
     for (const f of config.fields) {
       if (f.required && !String(values[f.key] ?? "").trim())
