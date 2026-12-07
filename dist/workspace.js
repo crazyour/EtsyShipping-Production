@@ -1155,7 +1155,7 @@ export class WorkspaceUI {
         field("fee", "演练运费(CNY)", "number", { min: 0 }),
         field("customsCategoryId", "报关品类", "select", { options: customsOptions, required: true }),
         field("vatTaxId", "VAT / 税号"),
-      ], { weight: o.weight, fee: 0, customsCategoryId: initialCustoms, vatTaxId: o.taxId || "" })}
+      ], { weight: 100, fee: 0, customsCategoryId: initialCustoms, vatTaxId: o.taxId || "" })}
       <section class="customs-profile-preview" id="customsCategoryPreview" aria-live="polite"></section>
       <label class="check-label"><input type="checkbox" required>已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则</label>`,
       async (v) => {
