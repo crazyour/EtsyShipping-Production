@@ -80,6 +80,7 @@ try {
   await page.locator("#pdfFiles").waitFor();
   await page.locator('#sidebar [data-page="warehouse"]').click();
   await open();
+  assert.match(await page.locator("#printSheet .picking-order-header").innerText(), /订单号[\s\S]*0012345678[\s\S]*业务单号：ETSY-0012345678/);
   assert.equal(await page.locator("#printSheet img").count(), 2, "only the first two product images appear");
   assert.equal(await page.locator("#printSheet .picking-product").count(), 2);
   assert.match(await page.locator("#printSheet .picking-product").nth(0).innerText(), /Red product[\s\S]*数量[\s\S]*4[\s\S]*RED-01[\s\S]*20 x 8 cm[\s\S]*Engrave: Alice/);
@@ -121,6 +122,8 @@ from pypdf import PdfReader
 print(json.dumps([{'text': p.extract_text(), 'images': len(p.images)} for p in PdfReader('test-output/picking-print.pdf').pages]))
 `], { encoding: "utf8" }));
   assert.equal(pdfPages.length, 1, "both images fit on one print page");
+  assert.match(pdfPages[0].text, /订单号[\s\S]*0012345678/);
+  assert.match(pdfPages[0].text, /业务单号：[\s\S]*ETSY-0012345678/);
   assert.match(pdfPages[0].text, /Red product/);
   assert.match(pdfPages[0].text, /20 x 8 cm/);
   assert.match(pdfPages[0].text, /Blue product/);

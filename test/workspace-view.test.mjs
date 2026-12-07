@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itemVariationValue, WorkspaceUI } from "../dist/workspace.js";
+import { itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
 
 test("order cards read inline size and color fields from extracted variation text", () => {
   const variation = "Material Steel Primary Color Rust Size 25 x 18 cm Finish Matte";
@@ -50,4 +50,12 @@ test("available proxy-print cards expose item checks and direct print actions", 
   assert.match(html, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="print-proxy-picking"/);
   assert.match(html, /data-action="open-proxy-task"/);
+});
+
+test("picking slips retain platform and business order numbers", () => {
+  const html = pickingOrderHeader({ externalId: "0012345678", number: "ETSY-0012345678" });
+  assert.match(html, />订单号</);
+  assert.match(html, />0012345678</);
+  assert.match(html, /业务单号：ETSY-0012345678/);
+  assert.doesNotMatch(pickingOrderHeader({ number: "ORDER-ONLY" }), /业务单号/);
 });

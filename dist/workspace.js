@@ -82,6 +82,10 @@ const btn = (label, action, id = "", primary = false) =>
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
 const deleteInventoryButton = (row) => `<button type="button" class="action-button danger" data-action="delete-inventory" data-id="${esc(row.id)}" aria-label="删除库存 ${esc(row.sku)}">删除</button>`;
 const deleteCraftCategoryButton = (row) => `<button type="button" class="action-button danger" data-action="delete-craft-category" data-id="${esc(row.id)}" aria-label="删除工艺项目分类 ${esc(row.name)}">删除</button>`;
+export const pickingOrderHeader = (order) => {
+  const orderNumber = String(order?.externalId || order?.number || "未填写");
+  return `<header class="picking-order-header"><div><span>订单号</span><strong>${esc(orderNumber)}</strong></div>${order?.number && order.number !== orderNumber ? `<small>业务单号：${esc(order.number)}</small>` : ""}</header>`;
+};
 const empty = (
   message = "没有符合条件的记录",
   detail = "调整筛选条件，或使用上方按钮创建记录。",
@@ -1221,10 +1225,11 @@ export class WorkspaceUI {
     );
     const items = orderItems(o);
     const picking = kind === "仓库拣货单";
+    const orderHeader = pickingOrderHeader(o);
     const products = picking
       ? `<section class="picking-products" aria-label="拣货商品与信息">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<article class="picking-product"><img class="picking-image" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图"><div class="picking-details"><h3>${esc(item.title || "未命名商品")}</h3><dl><div><dt>数量</dt><dd>${esc(item.quantity || 0)}</dd></div><div><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd></div><div><dt>规格 / 尺寸</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></div><div><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl></div></article>`).join("")}</section>`
       : table(["SKU", "商品名称", "规格", "定制内容", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td class="item-specification">${esc(i.variation?.trim() ? i.variation : "—")}</td><td class="item-customization">${esc(i.customization?.trim() ? i.customization : "—")}</td><td>${i.quantity}</td></tr>`));
-    const content = picking ? products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
+    const content = picking ? orderHeader + products : `<div class="print-brand">上海哲誉实业有限公司 <small>EtsyShipping</small></div><h2>${esc(kind)}</h2><div class="demo-watermark">DEMO · 演练单据 · 不可用于真实寄递</div><p><strong>业务单号：</strong>${esc(o.number)}　<strong>平台单号：</strong>${esc(o.externalId)}</p><dl class="detail-grid"><dt>店铺</dt><dd>${esc(o.store)}</dd><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>地址</dt><dd>${esc([o.address, o.address2, o.district, o.city, o.state, o.postal, o.country].filter(Boolean).join(" / "))}</dd><dt>物流号</dt><dd>${esc(shipment?.tracking || "未制单")}</dd></dl>${products}<p><strong>礼品留言</strong></p><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p><p>备注：${esc(o.notes || "—")}</p><p>打印日期：${date(now())}　操作人：${esc(this.actor)}</p><p class="print-footer">拣货核对 □　数量核对 □　包裹复核 □</p>`;
     const html = `<div id="printSheet" class="print-sheet${picking ? " picking-sheet" : ""}">${content}</div><div class="print-controls">${btn("打开系统打印", "system-print")}${taskId ? '<label class="check-label"><input type="checkbox" name="printed" required>已在系统打印对话框完成打印</label>' : ""}${picking ? "" : '<p class="muted">浏览器无法知道打印是否成功；取消系统打印后请勿确认完成。</p>'}</div>`;
     const printMeta = picking ? "" : `<p class="muted">模板：${esc(template.name || kind)} · 版本：${esc(template.version || "1.0")} · 纸张偏好：${esc(template.paper || this.data.settings.paper)}（请在系统打印窗口选择相同纸张）</p>`;
     const printable = html.replace(

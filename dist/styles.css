@@ -1158,6 +1158,38 @@ dialog::backdrop {
 .print-sheet .detail-grid {
   grid-template-columns: 80px 1fr;
 }
+.picking-order-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 20px;
+  width: min(100%, 760px);
+  margin: 0 auto 24px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid #0f172a;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+.picking-order-header > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.picking-order-header span,
+.picking-order-header small {
+  color: #475569;
+  font-size: 12px;
+}
+.picking-order-header strong {
+  color: #0f172a;
+  font-size: 22px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.picking-order-header small {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .picking-products {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1441,6 +1473,9 @@ dialog::backdrop {
     padding: 5px;
   }
   .picking-products { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .picking-order-header { align-items: start; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .picking-order-header strong { font-size: 18px; }
+  .picking-order-header small { text-align: left; }
   .picking-product { grid-template-columns: 112px minmax(0, 1fr); gap: 12px; }
   .picking-image { justify-self: center; max-width: 112px; height: auto; aspect-ratio: 1; }
   .picking-details h3 { margin-bottom: 6px; font-size: 13px; }
@@ -1485,6 +1520,10 @@ dialog::backdrop {
   }
   .print-sheet { break-inside: auto; }
   #printArea .picking-products { grid-template-columns: minmax(0, 1fr); gap: 8mm; }
+  #printArea .picking-order-header { width: 100%; margin-bottom: 8mm; padding-bottom: 4mm; }
+  #printArea .picking-order-header span,
+  #printArea .picking-order-header small { font-size: 9pt; }
+  #printArea .picking-order-header strong { font-size: 18pt; }
   #printArea .picking-product { grid-template-columns: 72mm minmax(0, 1fr); gap: 8mm; width: 100%; }
   #printArea .picking-image { width: 72mm; max-width: 100%; height: 72mm; }
   #printArea .picking-details h3 { font-size: 14pt; }
