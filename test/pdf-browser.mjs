@@ -93,10 +93,8 @@ try {
   assert.equal(await page.locator('[data-item-field="sku"]').nth(0).inputValue(), "LD-443-6-bells");
   assert.equal(await page.locator('[data-item-field="sku"]').nth(1).inputValue(), "");
   const imageChoices = page.locator("[data-item-image-choice]");
-  assert.equal(await imageChoices.nth(0).inputValue(), "", "PDF images are not selected by default");
-  assert.equal(await imageChoices.nth(1).inputValue(), "", "each item defaults to no PDF image");
-  await imageChoices.nth(0).selectOption({ index: 1 });
-  await imageChoices.nth(1).selectOption({ index: 2 });
+  assert.notEqual(await imageChoices.nth(0).inputValue(), "", "the first PDF image is selected automatically");
+  assert.notEqual(await imageChoices.nth(1).inputValue(), "", "each item receives its matched PDF image automatically");
   assert.equal(await page.locator("#field-store").inputValue(), "Test Shop");
   assert.equal(await page.locator("#field-state").inputValue(), "Colorado");
   await page.locator("#field-craftCategory").selectOption("未分类");
@@ -115,6 +113,9 @@ try {
   assert.equal(order.craftCategory, "未分类");
   assert.equal(order.stockStatus, "缺货");
   assert.equal(order.items[0].variation, variation); assert.equal(order.items[0].customization, customization);
+  assert.ok(order.items.every((item) => item.imageFileId), "saved items keep their automatically associated PDF images");
+  await page.getByRole("button", { name: "移除已保存记录", exact: true }).click();
+  assert.equal(await page.locator(".pdf-job").count(), 0, "completed upload records can be cleared without deleting the order");
   await upload();
   await page.getByRole("heading", { name: "发现重复订单", exact: true }).waitFor();
   assert.match(await page.locator("#workDialog").innerText(), /9990001234/);
@@ -155,6 +156,7 @@ try {
   const card = page.locator(".order-card");
   await card.locator("img").waitFor();
   await page.waitForFunction(() => document.querySelector(".order-card img")?.naturalWidth > 0);
+  assert.equal(await card.locator(".order-card-images img").count(), 2, "multi-item cards show every product image");
   assert.equal(await card.locator(".order-card-items").count(), 0, "order cards omit the product description row");
   assert.doesNotMatch(await card.innerText(), /LD-443-6-bells/);
   assert.match(await card.innerText(), /颜色\s+Gold/);

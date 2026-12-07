@@ -96,6 +96,7 @@ try {
   await firstItem.locator('[data-item-field="title"]').fill("Browser test bookmark");
   await firstItem.locator('[data-item-field="quantity"]').fill("2");
   await firstItem.locator('[data-item-field="sku"]').fill("BM-01");
+  await firstItem.locator('[data-item-field="variation"]').fill("Size: 10 cm; Color: Gold");
   await firstItem.locator("[data-item-image-upload]").setInputFiles({
     name: "bookmark.png",
     mimeType: "image/png",
@@ -108,6 +109,12 @@ try {
   await secondItem.locator('[data-item-field="title"]').fill("Second product");
   await secondItem.locator('[data-item-field="quantity"]').fill("1");
   await secondItem.locator('[data-item-field="sku"]').fill("BM-01");
+  await secondItem.locator('[data-item-field="variation"]').fill("Size: 12 cm; Color: Silver");
+  await secondItem.locator("[data-item-image-upload]").setInputFiles({
+    name: "second.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zt9sAAAAASUVORK5CYII=", "base64"),
+  });
   await submit();
   const savedManualOrder = await page.evaluate(
     () =>
@@ -126,6 +133,8 @@ try {
   assert.equal(await page.locator('[data-action="new-craft-category"]').count(), 0);
   assert.equal(await page.locator('[data-action="craft-filter"][data-id="浏览器精细雕刻"]').count(), 1);
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .product-thumb`).evaluate((image) => getComputedStyle(image).width), "112px");
+  assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .order-card-images figure`).count(), 2);
+  assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .order-card-images img`).count(), 2);
   await action("craft-filter", "浏览器雕刻工艺");
   assert.match(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] [data-action="confirm-review"]`).textContent(), "确认复核");
@@ -150,6 +159,11 @@ try {
   assert.doesNotMatch(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
   await action("proxy-stock-filter", "库存货|有货");
   assert.match(await page.locator(".proxy-print-orders").innerText(), /BROWSER-TEST/);
+  const proxyOrder = page.locator(`.proxy-print-order[data-order="${orderId}"]`);
+  assert.equal(await proxyOrder.locator(".proxy-print-product").count(), 2);
+  assert.match(await proxyOrder.innerText(), /尺寸[\s\S]*10 cm[\s\S]*数量[\s\S]*× 2[\s\S]*颜色[\s\S]*Gold/);
+  assert.equal(await proxyOrder.locator('[data-action="print-proxy-label"]').count(), 1);
+  assert.equal(await proxyOrder.locator('[data-action="print-proxy-picking"]').count(), 1);
   await action("refresh-proxy-print");
   assert.match(await page.locator("#workDialog").innerText(), /不会重复扣减/);
   await submit();
@@ -230,11 +244,26 @@ try {
   assert.match(await page.locator("#pageContent").innerText(), /BROWSER-INV/);
   assert.equal(await page.locator('[data-action="import-inventory"]').count(), 0);
   assert.equal(await page.locator('[data-action="export-catalog"][data-id="inventory"]').count(), 0);
-  assert.equal(await page.locator("#workspaceSearch").count(), 0);
+  assert.equal(await page.locator("#workspaceSearch").count(), 1);
+  await page.locator("#workspaceSearch").fill("BROWSER-INV");
+  assert.equal(await page.locator(".inventory-record").count(), 1);
   assert.match(await page.locator(".inventory-record-list").innerText(), /SKU[\s\S]*BROWSER-INV[\s\S]*库存数量[\s\S]*7/);
   const browserInventory = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory);
   const browserInventoryId = browserInventory.find((row) => row.sku === "BROWSER-INV").id;
   assert.equal(browserInventory.find((row) => row.sku === "BROWSER-INV").quantity, 7);
+  await action("add-inventory", browserInventoryId);
+  await fill({ quantity: 3 });
+  await submit();
+  assert.match(await page.locator(".inventory-record-list").innerText(), /库存数量[\s\S]*10/);
+  await page.locator("#workspaceSearch").fill("不存在的-SKU");
+  assert.match(await page.locator("#pageContent").innerText(), /没有匹配的库存 SKU/);
+  await page.locator("#workspaceSearch").fill("BROWSER-INV");
+  await action("new-catalog", "inventory");
+  await fill({ sku: "BROWSER-INV", quantity: 1 });
+  await page.locator('#workForm [type="submit"]').click();
+  await page.getByText("库存记录的SKU不能重复。", { exact: true }).waitFor();
+  await page.locator("#workDialog [data-close]").first().click();
+  await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("button", { name: "上传库存", exact: true }).count(), 1);
   assert.ok(await page.getByRole("button", { name: "修改", exact: true }).count() >= 1);
   await page.screenshot({ path: "test-output/inventory-desktop.png", fullPage: true });

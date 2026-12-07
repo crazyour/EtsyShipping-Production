@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itemVariationValue } from "../dist/workspace.js";
+import { itemVariationValue, WorkspaceUI } from "../dist/workspace.js";
 
 test("order cards read inline size and color fields from extracted variation text", () => {
   const variation = "Material Steel Primary Color Rust Size 25 x 18 cm Finish Matte";
@@ -16,4 +16,38 @@ test("order card variation parsing keeps punctuation inside a value", () => {
 test("order cards read a size value placed on the line after the Size keyword", () => {
   assert.equal(itemVariationValue("Material Steel\nSize\n25 cm\nColor\nRust", ["Size"]), "25 cm");
   assert.equal(itemVariationValue("Material Steel\nSize\n25 cm\nColor\nRust", ["Color"]), "Rust");
+});
+
+test("multi-item order cards render every product image", () => {
+  const html = WorkspaceUI.prototype.orderCards.call({ selected: new Set() }, [{
+    id: "ORDER-1", number: "ORDER-1", externalId: "123", craftCategory: "普货", status: "待复核",
+    recipient: "Buyer", store: "Store", country: "US", city: "Denver", currency: "USD", amount: 30,
+    quantity: 3, items: [
+      { title: "First", quantity: 1, imageFileId: "IMG-1", variation: "Size: 10 cm; Color: Gold" },
+      { title: "Second", quantity: 2, imageFileId: "IMG-2", variation: "Size: 20 cm; Color: Silver" },
+    ],
+  }]);
+  assert.equal((html.match(/class="product-thumb"/g) || []).length, 2);
+  assert.match(html, /data-image-file="IMG-1"/);
+  assert.match(html, /data-image-file="IMG-2"/);
+});
+
+test("available proxy-print cards expose item checks and direct print actions", () => {
+  const order = {
+    id: "ORDER-1", number: "ORDER-1", externalId: "123", craftCategory: "普货", status: "仓库处理中",
+    proxyPrintStatus: "有货", proxyPrintType: "库存货", recipient: "Buyer", store: "Store", country: "US",
+    items: [
+      { title: "First", sku: "SKU-1", quantity: 1, imageFileId: "IMG-1", variation: "Size: 10 cm; Color: Gold" },
+      { title: "Second", sku: "SKU-2", quantity: 2, imageFileId: "IMG-2", variation: "Size: 20 cm; Color: Silver" },
+    ],
+  };
+  const html = WorkspaceUI.prototype.proxyPrintOrders.call({
+    query: "",
+    data: { tasks: [{ id: "TASK-1", orderId: order.id, warehouse: "东京仓", status: "待领取" }] },
+  }, [order]);
+  assert.equal((html.match(/class="proxy-print-product"/g) || []).length, 2);
+  assert.match(html, /尺寸[\s\S]*10 cm[\s\S]*数量[\s\S]*× 1[\s\S]*颜色[\s\S]*Gold/);
+  assert.match(html, /data-action="print-proxy-label"/);
+  assert.match(html, /data-action="print-proxy-picking"/);
+  assert.match(html, /data-action="open-proxy-task"/);
 });

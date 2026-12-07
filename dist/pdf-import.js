@@ -27,12 +27,12 @@ function inventoryStatus(items, inventory = []) {
   }) ? "有货" : "缺货";
 }
 
-export function draftFromExtraction(order, source, imageFiles, skuCatalog = [], inventory = []) {
+export function draftFromExtraction(order, source, imageFiles = {}, skuCatalog = [], inventory = []) {
   const sourceMetadata = { ...source };
   delete sourceMetadata.fileId;
   const items = order.items.map((item) => ({ title: item.title || "", platformSku: item.sku || "", sku: item.sku || "",
     quantity: item.quantity, unitPrice: item.unitPrice, variation: item.variation || "", customization: item.customization || "",
-    imageFileId: "", sourcePage: item.sourcePage }));
+    imageFileId: imageFiles[item.imageId] || "", sourcePage: item.sourcePage }));
   for (const item of items) {
     if (!item.platformSku.trim()) continue;
     const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
@@ -63,7 +63,8 @@ export class PdfImportUI {
   }
   jobCard(job) {
     const status = { queued: "等待处理", extracting: "正在提取…", ready: "待核对", error: "提取未完成", duplicate: "已导入" }[job.status];
-    return `<article class="pdf-job"><header><strong>${esc(job.file.name)}</strong><span class="tag ${job.status === "error" ? "bad" : "warn"}">${status}</span></header>
+    const complete = Boolean(job.result?.orders.length) && job.result.orders.every((_order, index) => job.saved?.has(index));
+    return `<article class="pdf-job"><header><strong>${esc(job.file.name)}</strong><div class="pdf-job-actions"><span class="tag ${complete ? "good" : job.status === "error" ? "bad" : "warn"}">${complete ? "已全部保存" : status}</span>${complete ? button("移除已保存记录", "dismiss", job.id) : ""}</div></header>
       <p class="muted">工艺品类别：${esc(job.craftCategory || "未选择")}</p>
       ${job.error ? `<p class="form-error" role="alert">${esc(job.error)}</p>${button("重试", "retry", job.id)}` : ""}
       ${job.status === "duplicate" ? '<p class="muted">该 PDF 对应的订单已存在，未再次调用模型。</p>' : ""}
@@ -71,10 +72,11 @@ export class PdfImportUI {
         ${job.result.warnings.map((w) => `<p class="notice">${esc(w)}</p>`).join("")}
         ${job.result.orders.map((order, index) => {
           const issues = job.result.issues.filter((i) => i.orderIndex === index);
-          const image = job.result.images.find((i) => i.id === order.items[0]?.imageId);
+          const images = [...new Set(order.items.map((item) => item.imageId).filter(Boolean))]
+            .map((imageId) => job.result.images.find((image) => image.id === imageId)).filter(Boolean);
           const saved = job.saved?.has(index);
           const duplicate = !saved && !job.duplicateOverrides?.has(index) && !job.overwriteDuplicates?.has(index) && (job.duplicates?.has(index) || this.isDuplicateOrder(order));
-          return `<div class="pdf-order-card">${image ? `<img src="${esc(image.dataUrl)}" alt="商品预览">` : '<div class="product-placeholder" aria-label="没有商品图片">暂无图片</div>'}
+          return `<div class="pdf-order-card"><div class="pdf-order-images" aria-label="订单商品图片">${images.length ? images.map((image, imageIndex) => `<img src="${esc(image.dataUrl)}" alt="商品 ${imageIndex + 1} 预览">`).join("") : '<div class="product-placeholder" aria-label="没有商品图片">暂无图片</div>'}</div>
             <div class="pdf-order-main"><strong>${esc(order.externalId || "订单号待补充")}</strong><span>${esc(order.store || "店铺待补充")} · ${esc(order.recipient || "收件人待补充")}</span>
             <small>${esc(order.country || "国家待补充")} · ${order.items.length} 种商品 · ${order.items.reduce((sum, i) => sum+(i.quantity || 0), 0)} 件</small>
             <span>${esc(order.currency || "")} ${esc(order.amount ?? "金额待补充")}</span>
@@ -265,6 +267,13 @@ export class PdfImportUI {
   async action(action, id) {
     if (action === "manual") this.ui.orderForm();
     if (action === "review") await this.review(id);
+    if (action === "dismiss") {
+      const job = this.jobs.find((item) => item.id === id);
+      const complete = Boolean(job?.result?.orders.length) && job.result.orders.every((_order, index) => job.saved?.has(index));
+      if (!complete) throw new Error("仅能移除已经全部保存的上传记录。");
+      this.jobs = this.jobs.filter((item) => item.id !== id);
+      this.refresh();
+    }
     if (action === "retry") {
       const job = this.jobs.find((j) => j.id === id);
       if (job && !this.busy) await this.run([job]);

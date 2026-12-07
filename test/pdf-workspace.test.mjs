@@ -26,7 +26,21 @@ test("PDF upload requires an existing category and keeps it with the upload job"
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].craftCategory, "木雕");
 });
-test("PDF import preserves all items, original SKUs and source while leaving PDF images unselected by default", () => {
+test("completed PDF upload records can be dismissed after all orders are saved", async () => {
+  const pdf = new PdfImportUI({ page: "upload", render() {} });
+  const job = {
+    id: "JOB-1",
+    file: { name: "orders.pdf" },
+    status: "ready",
+    saved: new Map([[0, "ORDER-1"], [1, "ORDER-2"]]),
+    result: { orders: [{ items: [] }, { items: [] }], images: [], warnings: [], issues: [], attempts: [], pageCount: 1 },
+  };
+  pdf.jobs = [job];
+  assert.match(pdf.jobCard(job), /移除已保存记录/);
+  await pdf.action("dismiss", job.id);
+  assert.equal(pdf.jobs.length, 0);
+});
+test("PDF import preserves all items and automatically associates each extracted product image", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const draft = draftFromExtraction(extracted(), source, { pic1: "IMG-1", pic2: "IMG-2" });
   assert.equal(draft.stockStatus, "缺货", "PDF review defaults inventory status to out of stock");
@@ -37,8 +51,8 @@ test("PDF import preserves all items, original SKUs and source while leaving PDF
   assert.equal(saved.quantity, 7);
   assert.equal(saved.items.length, 2);
   assert.equal(saved.items[1].platformSku, "LD-389- ring bells");
-  assert.equal(saved.items[0].imageFileId, "");
-  assert.equal(saved.items[1].imageFileId, "");
+  assert.equal(saved.items[0].imageFileId, "IMG-1");
+  assert.equal(saved.items[1].imageFileId, "IMG-2");
   assert.deepEqual(saved.attachments, []);
   assert.equal(saved.source.fileId, undefined);
   assert.equal(saved.source.text, "original text");

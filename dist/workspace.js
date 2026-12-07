@@ -572,9 +572,9 @@ export class WorkspaceUI {
   orderCards(rows) {
     if (!rows.length) return empty("暂无符合条件的订单", "上传 PDF 并核对保存后，订单会显示在这里。");
     return `<div class="order-cards">${rows.map((o) => {
-      const items = orderItems(o), first = items[0];
+      const items = orderItems(o);
       return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span></div></header>
-        <div class="order-card-body">${first.imageFileId ? `<img class="product-thumb" data-image-file="${esc(first.imageFileId)}" alt="${esc(first.title)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
+        <div class="order-card-body"><div class="order-card-images" aria-label="${esc(o.externalId || o.number)} 的全部商品图片">${items.map((item, index) => `<figure>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<figcaption>${esc(item.title || `商品 ${index + 1}`)} × ${esc(item.quantity)}</figcaption></figure>`).join("")}</div><div class="order-card-buyer"><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
         <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
         <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${o.status === "待复核" ? btn("确认复核", "confirm-review", o.id, true) : btn("查看详情", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
@@ -646,10 +646,19 @@ export class WorkspaceUI {
     if (!rows.length) return `<div class="proxy-print-empty">暂无${esc(this.query ? "符合搜索条件的" : "")}订单</div>`;
     return `<div class="proxy-print-orders">${rows.map((order) => {
       const type = order.proxyPrintType || "非库存货";
+      const task = this.data.tasks.find((row) => row.orderId === order.id && row.status !== "已取消");
       const toggle = type === "非库存货"
         ? `<button type="button" class="action-button proxy-stock-toggle" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} 标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}">标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}</button>`
         : "";
-      return `<article class="proxy-print-order" data-order="${esc(order.id)}"><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small>${order.proxyPrintStatus === "缺货" && order.proxyPrintShortages?.length ? `<small class="proxy-stock-reason">${esc(order.proxyPrintShortages.join("；"))}</small>` : ""}</div><div class="proxy-print-order-actions">${proxyPrintTypeTag(type)}${stockTag(order.proxyPrintStatus)}${tag(order.status)}${toggle}${btn("查看详情", "order", order.id)}</div></article>`;
+      const products = orderItems(order).map((item, index) => {
+        const color = itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]);
+        const size = itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]);
+        return `<article class="proxy-print-product">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(item.title || `商品 ${index + 1}`)}</strong><small>SKU：${esc(item.sku || item.platformSku || "未填写")}</small><dl><div><dt>尺寸</dt><dd>${esc(size)}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div><dt>颜色</dt><dd>${esc(color)}</dd></div></dl></div></article>`;
+      }).join("");
+      const printActions = order.proxyPrintStatus === "有货"
+        ? `<div class="proxy-print-fulfillment"><div><strong>打印与仓库对接</strong><small>${task ? `${esc(task.id)} · ${esc(task.warehouse)} · ${esc(task.status)}` : "仓库任务尚未生成"}</small></div><div class="proxy-print-order-actions">${btn("打印面单", "print-proxy-label", order.id, true)}${btn("打印拣货单", "print-proxy-picking", order.id)}${task ? btn("打开仓库任务", "open-proxy-task", task.id) : ""}</div></div>`
+        : "";
+      return `<article class="proxy-print-order" data-order="${esc(order.id)}"><header><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small>${order.proxyPrintStatus === "缺货" && order.proxyPrintShortages?.length ? `<small class="proxy-stock-reason">${esc(order.proxyPrintShortages.join("；"))}</small>` : ""}</div><div class="proxy-print-order-actions">${proxyPrintTypeTag(type)}${stockTag(order.proxyPrintStatus)}${tag(order.status)}${toggle}${btn("查看详情", "order", order.id)}</div></header><div class="proxy-print-products">${products}</div>${printActions}</article>`;
     }).join("")}</div>`;
   }
   proxyPrint() {
@@ -1351,7 +1360,7 @@ export class WorkspaceUI {
     );
   }
   inventoryPage() {
-    const rows = this.data.inventory;
+    const rows = this.data.inventory.filter((row) => this.matches(row));
     const records = rows.length
       ? `<div class="inventory-record-list">${rows.map((row) => `
           <article class="inventory-record">
@@ -1363,13 +1372,16 @@ export class WorkspaceUI {
               <div><dt>库存数量</dt><dd>${esc(row.quantity)}</dd></div>
             </dl>
             <div class="inventory-record-actions">
+              ${btn("补充数量", "add-inventory", row.id, true)}
               ${btn("修改", "edit-catalog", `inventory:${row.id}`)}
               ${deleteInventoryButton(row)}
             </div>
           </article>`).join("")}</div>`
-      : empty("还没有库存记录", "点击“上传库存”，逐条填写 SKU、库存数量和可选图片。");
+      : this.query
+        ? empty("没有匹配的库存 SKU", "请检查 SKU 拼写，或清空搜索查看全部库存记录。")
+        : empty("还没有库存记录", "点击“上传库存”，逐条填写 SKU、库存数量和可选图片。");
     return this.heading("库存", btn("上传库存", "new-catalog", "inventory", true)) +
-      this.panel("库存记录", records);
+      this.panel("库存记录", this.toolbar(`<span class="muted" role="status">已显示 ${rows.length} / ${this.data.inventory.length} 条库存</span>`) + records);
   }
   catalogTabs(keys, selected) {
     return `<nav class="subtabs" aria-label="资料分类">${keys.map((key) => `<button data-action="catalog" data-id="${key}" class="${selected === key ? "active" : ""}" aria-current="${selected === key ? "page" : "false"}">${esc(catalogs[key].title)}</button>`).join("")}</nav>`;
@@ -1656,6 +1668,19 @@ export class WorkspaceUI {
         this.render();
         break;
       }
+      case "print-proxy-label":
+        this.printDocument(id, "演练包裹标签");
+        break;
+      case "print-proxy-picking":
+        this.printDocument(id, "仓库拣货单");
+        break;
+      case "open-proxy-task":
+        this.page = "warehouse";
+        this.query = "";
+        this.filter = "";
+        this.selection = id;
+        this.render();
+        break;
       case "refresh-proxy-print":
         this.confirm(
           "刷新代打单",
@@ -1850,6 +1875,22 @@ export class WorkspaceUI {
       case "edit-catalog": {
         const [key, rowId] = id.split(":");
         this.catalogForm(key, rowId);
+        break;
+      }
+      case "add-inventory": {
+        const row = this.data.inventory.find((item) => item.id === id);
+        if (!row) throw new Error("库存记录不存在或已经删除。");
+        this.dialogForm(
+          `补充库存 · ${row.sku}`,
+          `<p class="notice">当前库存：<strong>${esc(row.quantity)}</strong>。填写本次新增数量，保存后系统会自动累加。</p>${fields([field("quantity", "本次新增数量", "number", { min: 1, required: true })], { quantity: 1 })}`,
+          async (values) => {
+            const added = Number(values.quantity);
+            if (!Number.isInteger(added) || added < 1) throw new Error("本次新增数量必须是大于零的整数。");
+            await this.store.saveCatalog("inventory", { ...row, quantity: Number(row.quantity) + added }, row.id);
+            this.toast(`SKU ${row.sku} 已增加 ${added} 件库存`);
+          },
+          "确认补充",
+        );
         break;
       }
       case "delete-inventory": {

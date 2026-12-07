@@ -203,6 +203,15 @@ test("inventory records can be deleted unless reserved by an in-stock order", ()
   assert.equal(store.data.inventory.some((item) => item.id === row.id), false);
   assert.throws(() => store.deleteInventory(row.id), /不存在/);
 });
+test("inventory SKU values cannot be created twice", () => {
+  const store = new WorkspaceStore(memory());
+  const before = structuredClone(store.data.inventory);
+  assert.throws(
+    () => store.saveCatalog("inventory", { sku: "BM-01", quantity: 3 }),
+    /SKU不能重复/,
+  );
+  assert.deepEqual(store.data.inventory, before);
+});
 test("duplicate orders, negative values and invalid countries are rejected", () => {
   const s = new WorkspaceStore(memory());
   s.saveOrder(order);
