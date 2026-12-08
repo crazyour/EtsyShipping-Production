@@ -183,6 +183,14 @@ try {
   assert.match(await proxyOrder.innerText(), /尺寸[\s\S]*10 cm[\s\S]*数量[\s\S]*× 2[\s\S]*颜色[\s\S]*Gold/);
   assert.equal(await proxyOrder.locator('[data-action="print-proxy-label"]').count(), 1);
   assert.equal(await proxyOrder.locator('[data-action="print-proxy-picking"]').count(), 1);
+  await page.evaluate(() => {
+    window.__directPickingPrints = 0;
+    window.print = () => { window.__directPickingPrints += 1; };
+  });
+  await proxyOrder.locator('[data-action="print-proxy-picking"]').click();
+  await page.waitForFunction(() => window.__directPickingPrints === 1);
+  assert.equal(await page.locator("#workDialog").evaluate((dialog) => dialog.open), false);
+  assert.equal(await page.locator("#printArea").locator(".print-sheet").count(), 0);
   await action("refresh-proxy-print");
   assert.match(await page.locator("#workDialog").innerText(), /不会重复扣减/);
   await submit();

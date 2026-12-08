@@ -105,6 +105,12 @@ export const pickingOrderHeader = (order) => {
   const orderNumber = String(order?.externalId || order?.number || "未填写");
   return `<header class="picking-order-header"><div><span>订单号</span><strong>${esc(orderNumber)}</strong></div>${order?.number && order.number !== orderNumber ? `<small>业务单号：${esc(order.number)}</small>` : ""}</header>`;
 };
+export const pickingProducts = (order) =>
+  `<section class="picking-products" aria-label="拣货商品与信息">${orderItems(order)
+    .filter((item) => item.imageFileId)
+    .slice(0, 2)
+    .map((item) => `<article class="picking-product"><img class="picking-image" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图"><div class="picking-details"><h3>${esc(item.title || "未命名商品")}</h3><dl><div><dt>数量</dt><dd>${esc(item.quantity || 0)}</dd></div><div><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd></div><div><dt>规格 / 尺寸</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></div><div><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl></div></article>`)
+    .join("")}</section>`;
 const empty = (
   message = "没有符合条件的记录",
   detail = "调整筛选条件，或使用上方按钮创建记录。",
@@ -1277,7 +1283,7 @@ export class WorkspaceUI {
     const picking = kind === "仓库拣货单";
     const orderHeader = pickingOrderHeader(o);
     const products = picking
-      ? `<section class="picking-products" aria-label="拣货商品与信息">${items.filter((item) => item.imageFileId).slice(0, 2).map((item) => `<article class="picking-product"><img class="picking-image" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}的商品图"><div class="picking-details"><h3>${esc(item.title || "未命名商品")}</h3><dl><div><dt>数量</dt><dd>${esc(item.quantity || 0)}</dd></div><div><dt>SKU</dt><dd>${esc(item.sku || item.platformSku || "未填写")}</dd></div><div><dt>规格 / 尺寸</dt><dd class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</dd></div><div><dt>定制内容</dt><dd class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl></div></article>`).join("")}</section>`
+      ? pickingProducts(o)
       : table(["SKU", "商品名称", "规格", "定制内容", "数量"], items.map((i) => `<tr><td>${esc(i.sku || i.platformSku)}</td><td>${esc(i.title)}</td><td class="item-specification">${esc(i.variation?.trim() ? i.variation : "—")}</td><td class="item-customization">${esc(i.customization?.trim() ? i.customization : "—")}</td><td>${i.quantity}</td></tr>`));
     const declaration = shipment?.customsDeclaration;
     const customsBlock = declaration
@@ -1336,6 +1342,27 @@ export class WorkspaceUI {
         }
       });
     });
+  }
+  async printPickingDirect(orderId) {
+    const order = this.data.orders.find((row) => row.id === orderId && !row.archived);
+    if (!order) throw new Error("订单不存在或已经删除。");
+    const area = document.querySelector("#printArea");
+    this.releaseImages(area);
+    area.innerHTML = `<div class="print-sheet picking-sheet">${pickingOrderHeader(order)}${pickingProducts(order)}</div>`;
+    try {
+      const images = [...area.querySelectorAll("img")];
+      if (!images.length) throw new Error("此订单没有商品图片，请先补充图片。");
+      await this.hydrateImages(area);
+      await Promise.all(images.map((image) => image.decode()));
+      window.print();
+    } catch (error) {
+      throw new Error(error.message === "此订单没有商品图片，请先补充图片。"
+        ? error.message
+        : "商品图片暂未加载成功，请检查网络后重新打印。");
+    } finally {
+      this.releaseImages(area);
+      area.replaceChildren();
+    }
   }
   tracking() {
     const rows = this.data.shipments.filter(
@@ -1731,7 +1758,18 @@ export class WorkspaceUI {
         this.printDocument(id, "演练包裹标签");
         break;
       case "print-proxy-picking":
-        this.printDocument(id, "仓库拣货单");
+        if (el) {
+          el.disabled = true;
+          el.textContent = "正在准备打印…";
+        }
+        try {
+          await this.printPickingDirect(id);
+        } finally {
+          if (el?.isConnected) {
+            el.disabled = false;
+            el.textContent = "打印拣货单";
+          }
+        }
         break;
       case "open-proxy-task":
         this.page = "warehouse";
