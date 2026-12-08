@@ -153,6 +153,8 @@ dialog.wide { width: min(1100px, calc(100vw - 32px)); }
 .proxy-print-product dl > div { min-width: 0; }
 .proxy-print-product dt { color: #64748b; font-size: .7rem; }
 .proxy-print-product dd { margin: 2px 0 0; color: #1e293b; font-size: .78rem; font-weight: 650; overflow-wrap: anywhere; }
+.proxy-print-product .proxy-print-customization { grid-column: 1 / -1; padding-top: 6px; border-top: 1px solid #e2e8f0; }
+.proxy-print-product .proxy-print-customization dd { white-space: pre-wrap; }
 .proxy-print-fulfillment { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px; border: 1px solid #bfdbfe; border-radius: 5px; background: #eff6ff; }
 .proxy-print-fulfillment > div:first-child { display: grid; gap: 3px; min-width: 0; }
 .proxy-print-empty { padding: 34px 16px; color: #64748b; text-align: center; }

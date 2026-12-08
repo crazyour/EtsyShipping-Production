@@ -37,7 +37,7 @@ test("available proxy-print cards expose item checks and direct print actions", 
     id: "ORDER-1", number: "ORDER-1", externalId: "123", craftCategory: "普货", status: "仓库处理中",
     proxyPrintStatus: "有货", proxyPrintType: "库存货", recipient: "Buyer", store: "Store", country: "US",
     items: [
-      { title: "First", sku: "SKU-1", quantity: 1, imageFileId: "IMG-1", variation: "Size: 10 cm; Color: Gold" },
+      { title: "First", sku: "SKU-1", quantity: 1, imageFileId: "IMG-1", variation: "Size: 10 cm; Color: Gold", customization: "Engrave: Alice\nDate: 2026" },
       { title: "Second", sku: "SKU-2", quantity: 2, imageFileId: "IMG-2", variation: "Size: 20 cm; Color: Silver" },
     ],
   };
@@ -47,6 +47,7 @@ test("available proxy-print cards expose item checks and direct print actions", 
   }, [order]);
   assert.equal((html.match(/class="proxy-print-product"/g) || []).length, 2);
   assert.match(html, /尺寸[\s\S]*10 cm[\s\S]*数量[\s\S]*× 1[\s\S]*颜色[\s\S]*Gold/);
+  assert.match(html, /proxy-print-customization[\s\S]*定制内容[\s\S]*Engrave: Alice\nDate: 2026/);
   assert.match(html, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="print-proxy-picking"/);
   assert.match(html, /data-action="open-proxy-task"/);

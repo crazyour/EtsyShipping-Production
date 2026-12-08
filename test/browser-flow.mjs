@@ -180,7 +180,7 @@ try {
   assert.match(await page.locator(".proxy-print-orders").innerText(), /BROWSER-TEST/);
   const proxyOrder = page.locator(`.proxy-print-order[data-order="${orderId}"]`);
   assert.equal(await proxyOrder.locator(".proxy-print-product").count(), 2);
-  assert.match(await proxyOrder.innerText(), /尺寸[\s\S]*10 cm[\s\S]*数量[\s\S]*× 2[\s\S]*颜色[\s\S]*Gold/);
+  assert.match(await proxyOrder.innerText(), /尺寸[\s\S]*10 cm[\s\S]*数量[\s\S]*× 2[\s\S]*颜色[\s\S]*Gold[\s\S]*定制内容[\s\S]*Engrave: Browser Buyer/);
   assert.equal(await proxyOrder.locator('[data-action="print-proxy-label"]').count(), 1);
   assert.equal(await proxyOrder.locator('[data-action="print-proxy-picking"]').count(), 1);
   await page.evaluate(() => {
