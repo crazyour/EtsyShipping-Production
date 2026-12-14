@@ -115,26 +115,42 @@ class PDFTests(unittest.TestCase):
             calls.append(model)
             self.assertEqual(len(doc["pages"]), 2)
             data = order()
-            if len(calls) == 1: data["amount"] = 200
+            if len(calls) == 1: data["orderTotal"] = 200
             else: self.assertTrue(feedback)
             return [data], {"model": model, "inputTokens": 100, "outputTokens": 100}
         result = process_pdf(pdf_bytes(), extract)
         self.assertEqual(len(calls), 2)
-        self.assertEqual(result["orders"][0]["amount"], 91.93)
+        self.assertEqual(result["orders"][0]["amount"], 83.94)
+        self.assertEqual(result["orders"][0]["orderTotal"], 91.93)
         self.assertEqual(result["issues"], [])
         self.assertIn("Gift page", result["sourceText"])
+
+    def test_subtotal_is_sales_amount_and_tax_stays_separate(self):
+        extracted = order()
+        extracted.update(itemTotal=36.50, discount=6.57, shippingTotal=5.80,
+                         subtotal=35.73, tax=7.15, deliveryFee=None,
+                         orderTotal=42.88, amount=42.88)
+        result = process_pdf(pdf_bytes(), lambda doc, model, feedback=None: ([copy.deepcopy(extracted)], {"model": model}))
+        saved = result["orders"][0]
+        self.assertEqual(saved["amount"], 35.73)
+        self.assertEqual(saved["subtotal"], 35.73)
+        self.assertEqual(saved["tax"], 7.15)
+        self.assertEqual(saved["orderTotal"], 42.88)
+        self.assertFalse(any(issue["code"] in {"discount", "amount_subtotal", "order_total"}
+                             for issue in result["issues"]))
 
     def test_fallback_failure_preserves_reviewable_first_result(self):
         calls = []
         def extract(doc, model, feedback=None):
             calls.append(model)
             if len(calls) > 1: raise ImportErrorDetail(429, "test")
-            data = order(); data["amount"] = 200
+            data = order(); data["orderTotal"] = 200
             return [data], {"model": model}
         result = process_pdf(pdf_bytes(), extract)
         self.assertTrue(result["warnings"])
         self.assertTrue(result["issues"])
-        self.assertEqual(result["orders"][0]["amount"], 200)
+        self.assertEqual(result["orders"][0]["amount"], 83.94)
+        self.assertEqual(result["orders"][0]["orderTotal"], 200)
 
     def test_schema_rejects_missing_fields_and_nonfinite_values(self):
         validate_shape({"orders": [order()]})

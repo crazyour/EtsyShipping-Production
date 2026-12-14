@@ -56,6 +56,10 @@ test("order → review → shipment → warehouse → Etsy return persists acros
     shipment = s.data.shipments.find((x) => x.orderId === id);
   assert.match(shipment.tracking, /^DEMO-/);
   assert.equal(shipment.vatTaxId, "VAT-TEST-001");
+  assert.deepEqual(shipment.labelSettings, {
+    source: "物流商官方面单", format: "PDF", paper: "100×150mm",
+    orientation: "纵向", scaleMode: "原始尺寸", copies: 1, template: "",
+  });
   assert.deepEqual(
     { name: shipment.customsDeclaration.name, hsCode: shipment.customsDeclaration.hsCode, euMPid: shipment.customsDeclaration.euMPid },
     { name: "测试报关品类", hsCode: "9999990000", euMPid: "M-TEST" },
@@ -274,6 +278,29 @@ test("顺丰国际最新渠道自动补入，旧小包移除且待确认渠道�
   assert.equal(store.data.presets.filter((row) => row.provider === "SF IECS" && !row.productCode).every((row) => row.enabled === false), true);
   const reloaded = new WorkspaceStore({ ...memory(), value: JSON.stringify(store.data) });
   assert.equal(reloaded.data.presets.filter((row) => row.provider === "SF IECS").length, 6);
+});
+test("每个物流渠道可保存独立面单格式并拒绝无效设置", () => {
+  const store = new WorkspaceStore(memory());
+  const preset = store.data.presets.find((row) => row.id === "P-SF-INT0263");
+  assert.deepEqual(
+    [preset.labelSource, preset.labelFormat, preset.paper, preset.labelOrientation, preset.labelScaleMode, preset.labelCopies],
+    ["物流商官方面单", "PDF", "100×150mm", "纵向", "原始尺寸", 1],
+  );
+  store.saveCatalog("presets", {
+    ...preset,
+    labelSource: "自定义打印模板",
+    labelFormat: "PNG",
+    paper: "100×100mm",
+    labelOrientation: "横向",
+    labelScaleMode: "适应纸张",
+    labelCopies: "2",
+    labelTemplate: "TPL-02",
+  }, preset.id);
+  const saved = store.data.presets.find((row) => row.id === preset.id);
+  assert.equal(saved.labelCopies, 2);
+  assert.equal(saved.labelTemplate, "TPL-02");
+  assert.throws(() => store.saveCatalog("presets", { ...saved, labelCopies: "10" }, saved.id), /1–9/);
+  assert.throws(() => store.saveCatalog("presets", { ...saved, labelSource: "自定义打印模板", labelTemplate: "" }, saved.id), /选择模板/);
 });
 test("admins create craft categories and orders keep a valid category", () => {
   const store = new WorkspaceStore(memory());

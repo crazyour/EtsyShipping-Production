@@ -61,6 +61,7 @@ try {
     "tracking",
     "master",
     "logistics",
+    "labels",
     "settings",
     "dashboard",
   ]) {
@@ -73,6 +74,17 @@ try {
   assert.equal(await page.locator(".logistics-card").count(), 8);
   assert.match(await page.locator("#pageContent").innerText(), /本机演练模式/);
   assert.equal(await page.locator('[data-action="logistics-edit"]').count(), 0);
+  await navigate("labels");
+  assert.equal(await page.locator(".label-config-card").count(), 7);
+  assert.match(await page.locator("#pageContent").innerText(), /国际电商专递-CD[\s\S]*欧洲-泡货专线[\s\S]*敏货电商专递/);
+  await action("label-settings-edit", "P-SF-INT0263");
+  assert.equal(await page.locator("#field-labelFormat").inputValue(), "PDF");
+  await page.locator("#field-paper").selectOption("100×100mm");
+  await page.locator("#field-labelOrientation").selectOption("横向");
+  await page.locator("#field-labelScaleMode").selectOption("适应纸张");
+  await page.locator("#field-labelCopies").fill("2");
+  await submit();
+  assert.match(await page.locator("#pageContent").innerText(), /100×100mm · 横向[\s\S]*适应纸张 · 2 份/);
   await navigate("master");
   await action("catalog", "craftCategories");
   await action("new-catalog", "craftCategories");

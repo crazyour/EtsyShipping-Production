@@ -47,7 +47,7 @@ ORDER_SCHEMA = obj({
         "notes", "currency",
     ]},
     **{k: nullable("number") for k in [
-        "itemTotal", "discount", "subtotal", "tax", "deliveryFee", "shippingTotal", "amount",
+        "itemTotal", "discount", "subtotal", "tax", "deliveryFee", "shippingTotal", "orderTotal", "amount",
     ]},
     "isGift": nullable("boolean"), "statedQuantity": nullable("integer"),
     "items": {"type": "array", "items": ITEM_SCHEMA, "maxItems": 100},
@@ -67,8 +67,13 @@ Put any buyer VAT, IOSS or other tax identification number explicitly shown on t
 If a city/state/postal line is repeated, parse it once, keep the full postal code and put only
 the street/building/unit in address/address2. Do not silently drop apartment information.
 discount is a positive deduction amount. Prices are numeric, currency is the 3-letter code.
-amount is the final order total, itemTotal is the pre-discount item total. Keep tax, shipping
-and delivery fees separate. Use null for an absent charge, not an invented zero.
+Copy amounts from their explicitly printed labels whenever present: itemTotal is `Item total`,
+shippingTotal is `Shipping total`, subtotal is `Subtotal`, tax is `Tax`, and orderTotal is
+`Order total`. A printed Shipping total is normally already included in Subtotal; never add it
+again. `amount` is the business order amount and MUST equal `subtotal`, excluding platform-
+collected tax. If no Subtotal label exists, use the pre-tax total for amount and leave subtotal
+null so a human can review it. Keep tax and buyer-paid orderTotal separate. Use null for an
+absent charge, not an invented zero.
 statedQuantity is the document's total item count, if present. quantities are per line item.
 Keep item variation and customization separate. variation contains product specifications
 such as size, dimensions, color, material and selected style; preserve labels and units.
@@ -298,6 +303,8 @@ def check_orders(orders, document):
         for field in ["externalId", "store", "recipient", "country", "address", "amount", "currency"]:
             if order.get(field) is None or order.get(field) == "":
                 add(index, "missing", field, f"缺少 {field}，请核对原 PDF 并补充。")
+        if order.get("subtotal") is None:
+            add(index, "missing_subtotal", "subtotal", "未识别到 PDF 中的 Subtotal（不含平台代扣税），请核对原文。", True)
         for field in ["externalId", "postal"]:
             value = order.get(field)
             if value and str(value) not in text:
@@ -346,7 +353,7 @@ def check_orders(orders, document):
         if all(type(q) is int for q in quantities) and order.get("statedQuantity") is not None:
             if sum(quantities) != order["statedQuantity"]:
                 add(index, "quantity_total", "items", "商品数量合计与 PDF 标注不一致。", True)
-        money = {k: Decimal(str(order[k])) for k in ["itemTotal", "discount", "subtotal", "tax", "deliveryFee", "shippingTotal", "amount"]
+        money = {k: Decimal(str(order[k])) for k in ["itemTotal", "discount", "subtotal", "tax", "deliveryFee", "shippingTotal", "orderTotal", "amount"]
                  if order.get(k) is not None}
         if any(v < 0 for v in money.values()):
             add(index, "negative_amount", "amount", "金额或折扣字段出现负值，请核对。", True)
@@ -355,13 +362,34 @@ def check_orders(orders, document):
             if abs(total - money["itemTotal"]) > Decimal("0.02"):
                 add(index, "item_total", "itemTotal", "商品单价 × 数量的合计与商品总额不一致。", True)
         if all(k in money for k in ["itemTotal", "discount", "subtotal"]):
-            if abs(money["itemTotal"]-money["discount"]-money["subtotal"]) > Decimal("0.02"):
-                add(index, "discount", "subtotal", "商品总额减折扣与小计不一致。", True)
-        if "subtotal" in money and "amount" in money:
-            total = money["subtotal"] + sum(money.get(k, 0) for k in ["tax", "deliveryFee", "shippingTotal"])
-            if abs(total-money["amount"]) > Decimal("0.02"):
-                add(index, "amount_total", "amount", "小计、税费及运费与订单总额不一致。", True)
+            expected_subtotal = money["itemTotal"] - money["discount"] + money.get("shippingTotal", 0)
+            if abs(expected_subtotal-money["subtotal"]) > Decimal("0.02"):
+                add(index, "discount", "subtotal", "商品总额减折扣、加运费后与 Subtotal 不一致。", True)
+        if "subtotal" in money and "amount" in money and abs(money["subtotal"]-money["amount"]) > Decimal("0.02"):
+            add(index, "amount_subtotal", "amount", "订单金额必须使用 Subtotal（不含平台代扣税）。", True)
+        if all(k in money for k in ["subtotal", "orderTotal"]):
+            total = money["subtotal"] + sum(money.get(k, 0) for k in ["tax", "deliveryFee"])
+            if abs(total-money["orderTotal"]) > Decimal("0.02"):
+                add(index, "order_total", "orderTotal", "Subtotal、税费及额外费用与 Order total 不一致。", True)
     return issues
+
+
+def normalize_business_amounts(orders):
+    """Use pre-tax Subtotal as the business amount while preserving buyer-paid total."""
+    for order in orders:
+        subtotal = order.get("subtotal")
+        amount = order.get("amount")
+        if subtotal is not None:
+            if order.get("orderTotal") is None and amount is not None:
+                try:
+                    if abs(Decimal(str(amount)) - Decimal(str(subtotal))) > Decimal("0.02"):
+                        order["orderTotal"] = amount
+                except Exception:
+                    pass
+            order["amount"] = subtotal
+        elif amount is None and order.get("orderTotal") is not None:
+            order["amount"] = order["orderTotal"]
+    return orders
 
 
 def process_pdf(raw, extract=None):
@@ -371,6 +399,7 @@ def process_pdf(raw, extract=None):
     fallback = os.environ.get("OPENAI_ORDER_FALLBACK_MODEL", FALLBACK_MODEL)
     attempts, notices = [], list(document["warnings"])
     orders, usage = extract(document, model)
+    normalize_business_amounts(orders)
     attempts.append(usage)
     issues = check_orders(orders, document)
     retry = [i for i in issues if i["retryable"]]
@@ -378,7 +407,7 @@ def process_pdf(raw, extract=None):
         try:
             retried, usage = extract(document, fallback, retry)
             attempts.append(usage)
-            orders = retried
+            orders = normalize_business_amounts(retried)
             issues = check_orders(orders, document)
         except ImportErrorDetail:
             notices.append("备用模型未完成复核，已保留首次提取结果，请人工核对提示。")

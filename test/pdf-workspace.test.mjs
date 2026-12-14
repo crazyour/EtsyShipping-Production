@@ -4,7 +4,8 @@ import { WorkspaceStore, csvEncode, csvParse } from "../dist/workspace-store.js"
 import { draftFromExtraction, orderItems, PdfImportUI } from "../dist/pdf-import.js";
 const memory = () => ({ value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } });
 const extracted = () => ({ externalId: "PDF-TEST", store: "Test Shop", recipient: "Example Buyer", country: "US", city: "Denver",
-  postal: "80237-1132", state: "Colorado", address: "100 Example Street", amount: 91.93, currency: "USD", isGift: true,
+  postal: "80237-1132", state: "Colorado", address: "100 Example Street", subtotal: 83.94, tax: 7.68,
+  orderTotal: 91.62, amount: 83.94, currency: "USD", isGift: true,
   items: [{ title: "Door bells", sku: "LD-443-6-bells", variation: "Gold", quantity: 4, unitPrice: 14.99, sourcePage: 1, imageId: "pic1" },
           { title: "Temple bells", sku: "LD-389- ring bells", variation: null, quantity: 3, unitPrice: 14.99, sourcePage: 1, imageId: "pic2" }] });
 const source = { fileId: "PDF-001", name: "example.pdf", sha256: "sample-hash", text: "original text", orderCount: 1 };
@@ -72,6 +73,28 @@ test("PDF import preserves all items and automatically associates each extracted
   saved = new WorkspaceStore(storage).data.orders.find((o) => o.id === id);
   assert.equal(saved.items.length, 2);
   assert.equal(saved.city, "New City");
+});
+test("PDF sales amount uses Subtotal while preserving platform tax and buyer-paid Order total", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  const etsy = { ...extracted(), subtotal: 35.73, tax: 7.15, orderTotal: 42.88, amount: 42.88 };
+  const draft = draftFromExtraction(etsy, source, {});
+  assert.equal(draft.amount, 35.73);
+  assert.equal(draft.tax, 7.15);
+  assert.equal(draft.orderTotal, 42.88);
+  assert.equal(draft.amountBasis, "subtotal");
+  const id = store.saveOrder(draft);
+  const saved = store.data.orders.find((order) => order.id === id);
+  assert.equal(saved.amount, 35.73);
+  assert.equal(saved.orderTotal, 42.88);
+
+  const legacy = { ...draft, externalId: "PDF-LEGACY", amount: 42.88 };
+  delete legacy.orderTotal;
+  delete legacy.amountBasis;
+  const legacyId = store.saveOrder(legacy);
+  const migrated = store.data.orders.find((order) => order.id === legacyId);
+  assert.equal(migrated.amount, 35.73, "existing PDF orders migrate from total to Subtotal");
+  assert.equal(migrated.orderTotal, 42.88, "the former total remains available for reference");
+  assert.equal(migrated.amountBasis, "subtotal");
 });
 test("PDF review marks the order in stock only when every SKU has sufficient inventory", () => {
   const inventory = [

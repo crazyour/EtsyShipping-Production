@@ -31,6 +31,7 @@ export const pages = {
   tracking: "物流状态",
   master: "业务设置",
   logistics: "物流账号",
+  labels: "面单设置",
   settings: "连接与安全",
 };
 const esc = (v) =>
@@ -406,6 +407,7 @@ export class WorkspaceUI {
       tracking: () => this.tracking(),
       master: () => this.catalogPage(),
       logistics: () => this.logisticsPage(),
+      labels: () => this.labelSettingsPage(),
       settings: () => this.settings(),
     };
     this.releaseImages(this.root);
@@ -775,7 +777,7 @@ export class WorkspaceUI {
       field("sku", "SKU（可选）"),
       field("variation", "规格（尺寸、颜色等）", "textarea", { maxLength: 8000 }),
       field("customization", "定制内容（刻字、姓名等，可选）", "textarea", { maxLength: 8000 }),
-      field("amount", "订单金额", "number", { min: 0, required: true }),
+      field("amount", "订单金额（Subtotal，不含平台代扣税）", "number", { min: 0, required: true }),
       field("currency", "币种", "select", {
         options: [["", "请选择币种"], ...new Set(["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", ...ORDER_CURRENCIES])], required: true,
       }),
@@ -811,7 +813,7 @@ export class WorkspaceUI {
     if (values.sourceType === "pdf") Object.assign(storeField, { type: "text" });
     const issues = values.source?.issues || [];
     const source = values.source || {};
-    const moneyFields = [field("itemTotal", "商品原价合计", "number", { min: 0 }), field("discount", "折扣金额（正数）", "number", { min: 0 }), field("subtotal", "折后小计", "number", { min: 0 }), field("tax", "税费", "number", { min: 0 }), field("deliveryFee", "配送附加费", "number", { min: 0 }), field("shippingTotal", "买家支付运费", "number", { min: 0 }), field("orderedAt", "下单日期", "date")];
+    const moneyFields = [field("itemTotal", "商品原价合计", "number", { min: 0 }), field("discount", "折扣金额（正数）", "number", { min: 0 }), field("shippingTotal", "运费（Shipping total）", "number", { min: 0 }), field("subtotal", "Subtotal（不含平台代扣税）", "number", { min: 0 }), field("tax", "平台代扣税（Tax）", "number", { min: 0 }), field("deliveryFee", "配送附加费", "number", { min: 0 }), field("orderTotal", "买家支付总额（Order total）", "number", { min: 0 }), field("orderedAt", "下单日期", "date")];
     const pendingUploads = new Map(), previewUrls = new Map();
     this.dialogForm(overwriteExisting ? "覆盖已有订单" : row ? "编辑订单" : pdfOrder ? "核对 PDF 订单" : "手工新建订单",
       `${overwriteExisting ? '<div class="validation-summary" role="alert"><strong>即将覆盖已有订单。</strong><p>请核对本次上传内容。保存后保留原订单内部编号，但订单资料、商品与附件会替换，并重新进入待复核。</p></div>' : ""}<p class="notice">核对后保存到${this.store.cloud ? "云端共享工作区，同一管理员账号的其他设备可查看" : "当前浏览器"}。保存后进入待复核；SKU 可留空。</p>
@@ -958,7 +960,7 @@ export class WorkspaceUI {
     });
     this.dialogForm("订单详情 · " + (o.externalId || o.number),
       `<div class="detail-actions">${["待复核", "待选物流"].includes(o.status) ? btn("编辑资料", "edit-order", id) : ""}${btn("打印订单", "print-order", id)}${btn("归档错误订单", "archive-order", id)}${deleteOrderButton(o)}</div>
-      <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>工艺项目分类</small><strong>${esc(o.craftCategory)}</strong></div><div><small>库存状态</small><strong>${stockTag(o.stockStatus)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单总额</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
+      <div class="order-detail-summary"><div><small>店铺</small><strong>${esc(o.store)}</strong></div><div><small>工艺项目分类</small><strong>${esc(o.craftCategory)}</strong></div><div><small>库存状态</small><strong>${stockTag(o.stockStatus)}</strong></div><div><small>买家</small><strong>${esc(o.buyerName || o.recipient)}</strong><span>${esc(o.email || "")}</span></div><div><small>订单金额（Subtotal）</small><strong>${esc(o.currency)} ${esc(o.amount)}</strong><span>${o.tax != null ? `平台代扣税 ${esc(o.currency)} ${esc(o.tax)}` : ""}${o.orderTotal != null ? ` · 买家支付 ${esc(o.currency)} ${esc(o.orderTotal)}` : ""}</span></div><div><small>计划发货日期</small><strong>${esc(o.deadline || "未提供")}</strong></div></div>
       <ol class="order-progress">${steps.map((name, i) => `<li class="${i <= step ? "done" : ""}" ${i === step ? 'aria-current="step"' : ""}>${name}</li>`).join("")}</ol>
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
@@ -1539,7 +1541,9 @@ export class WorkspaceUI {
       const hasChildren = id && this.data.craftCategories.some((category) => category.parentId === id);
       const parents = this.data.craftCategories.filter((category) => !category.parentId && category.id !== id && (category.enabled || category.id === values.parentId));
       return { ...definition, options: [["", "无（一级分类）"], ...(hasChildren ? [] : parents.map((category) => [category.id, category.name]))] };
-    }) : cfg.fields;
+    }) : key === "presets" ? cfg.fields.map((definition) => definition.key === "labelTemplate"
+      ? { ...definition, type: "select", options: [["", "不使用自定义模板"], ...this.data.templates.filter((template) => template.enabled).map((template) => [template.id, template.name])] }
+      : definition) : cfg.fields;
     this.dialogForm(
       row ? "编辑" + cfg.singular : initial.parentId ? "新建下级分类" : "新建" + cfg.singular,
       fields(definitions, values),
@@ -1697,6 +1701,18 @@ export class WorkspaceUI {
       true,
     );
   }
+  labelSettingsPage() {
+    const cards = this.data.presets.map((preset) => {
+      const paperClass = preset.paper === "A4" ? "paper-a4" : preset.paper === "100×100mm" ? "paper-square" : "paper-thermal";
+      const directionClass = preset.labelOrientation === "横向" ? "is-landscape" : "";
+      const templateName = this.data.templates.find((template) => template.id === preset.labelTemplate)?.name || preset.labelTemplate || "未使用";
+      const state = !preset.productCode && preset.provider === "SF IECS" ? "代码待确认" : preset.enabled ? "已设置" : "渠道停用";
+      return `<article class="label-config-card"><header><div><h2>${esc(preset.name)}</h2><p>${esc(preset.provider)} · ${esc(preset.productCode || preset.channel)}</p></div>${tag(state)}</header><div class="label-config-body"><div class="label-paper-preview ${paperClass} ${directionClass}" aria-label="${esc(preset.paper)}${esc(preset.labelOrientation)}面单示意"><strong>${esc(preset.labelFormat)}</strong><span></span><span></span><b>${esc(preset.productCode || "待确认")}</b></div><dl><dt>面单来源</dt><dd>${esc(preset.labelSource)}</dd><dt>纸张 / 方向</dt><dd>${esc(preset.paper)} · ${esc(preset.labelOrientation)}</dd><dt>缩放 / 份数</dt><dd>${esc(preset.labelScaleMode)} · ${esc(preset.labelCopies)} 份</dd><dt>自定义模板</dt><dd>${esc(templateName)}</dd></dl></div><footer>${btn("设置面单格式", "label-settings-edit", preset.id, true)}</footer></article>`;
+    }).join("");
+    return this.heading("面单设置", btn("管理打印模板", "goto-catalog", "templates")) +
+      '<p class="notice" role="status">每个物流渠道单独设置面单来源、文件格式、纸张、方向、缩放和打印份数。真实官方面单仍以物流商 API 返回内容为准，不对 PDF/PNG 重新排版。</p>' +
+      (cards ? `<section class="label-settings-grid" aria-label="物流渠道面单设置">${cards}</section>` : empty("还没有物流渠道", "请先到业务设置新建物流方案。"));
+  }
   settings() {
     return (
       this.heading("连接与安全") +
@@ -1787,6 +1803,14 @@ export class WorkspaceUI {
         break;
       case "logistics-edit":
         this.logisticsForm(id);
+        break;
+      case "label-settings-edit":
+        this.catalogForm("presets", id);
+        break;
+      case "goto-catalog":
+        this.page = "master";
+        this.tab = id;
+        this.render();
         break;
       case "new-order":
         this.orderForm();

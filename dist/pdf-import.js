@@ -38,7 +38,9 @@ export function draftFromExtraction(order, source, imageFiles = {}, skuCatalog =
     const matches = skuCatalog.filter((s) => s.enabled && (s.platformSku === item.platformSku || s.code === item.platformSku));
     if (matches.length === 1) item.sku = matches[0].code;
   }
-  return { ...order, stockStatus: inventoryStatus(items, inventory), items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
+  const subtotal = Number(order.subtotal);
+  const businessAmount = order.subtotal !== null && order.subtotal !== "" && Number.isFinite(subtotal) ? subtotal : Number(order.amount);
+  return { ...order, amount: businessAmount, amountBasis: "subtotal", stockStatus: inventoryStatus(items, inventory), items, product: items.map((i) => i.title).join(" / "), sku: items.map((i) => i.sku).filter(Boolean).join(" / "), variation: "",
     quantity: items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0), weight: 0,
     notes: order.notes || "", sourceType: "pdf", synthetic: false, source: sourceMetadata,
     attachments: [] };
@@ -79,7 +81,8 @@ export class PdfImportUI {
           return `<div class="pdf-order-card"><div class="pdf-order-images" aria-label="订单商品图片">${images.length ? images.map((image, imageIndex) => `<img src="${esc(image.dataUrl)}" alt="商品 ${imageIndex + 1} 预览">`).join("") : '<div class="product-placeholder" aria-label="没有商品图片">暂无图片</div>'}</div>
             <div class="pdf-order-main"><strong>${esc(order.externalId || "订单号待补充")}</strong><span>${esc(order.store || "店铺待补充")} · ${esc(order.recipient || "收件人待补充")}</span>
             <small>${esc(order.country || "国家待补充")} · ${order.items.length} 种商品 · ${order.items.reduce((sum, i) => sum+(i.quantity || 0), 0)} 件</small>
-            <span>${esc(order.currency || "")} ${esc(order.amount ?? "金额待补充")}</span>
+            <span>Subtotal：${esc(order.currency || "")} ${esc(order.subtotal ?? order.amount ?? "金额待补充")}</span>
+            ${order.tax != null || order.orderTotal != null ? `<small>税费：${esc(order.currency || "")} ${esc(order.tax ?? "—")} · Order total：${esc(order.currency || "")} ${esc(order.orderTotal ?? "—")}</small>` : ""}
             ${issues.length ? `<span class="validation-label">${issues.length} 项待核对</span>` : '<small>未发现明显冲突，仍需核对原文</small>'}</div>
             ${saved ? '<span class="tag good">已保存</span>' : duplicate ? '<span class="tag bad">未记录 · 重复订单</span>' : button("核对并保存", "review", `${job.id}:${index}`, true)}</div>`;
         }).join("")}${!job.result.orders.length ? '<p class="notice">未找到可保存的订单，请使用手工录入。</p>' : ""}` : ""}</article>`;

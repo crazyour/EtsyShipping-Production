@@ -48,6 +48,11 @@ export const ORDER_STATES = [
 ];
 export const STOCK_STATES = ["有货", "缺货"];
 export const PROXY_PRINT_TYPES = ["库存货", "非库存货"];
+export const LABEL_SOURCES = ["物流商官方面单", "自定义打印模板"];
+export const LABEL_FORMATS = ["PDF", "PNG"];
+export const LABEL_PAPERS = ["100×150mm", "100×100mm", "A4"];
+export const LABEL_ORIENTATIONS = ["纵向", "横向"];
+export const LABEL_SCALE_MODES = ["原始尺寸", "适应纸张", "填满裁切"];
 export const SF_INTERNATIONAL_PRESETS = [
   ["INT0263", "国际电商专递-CD"],
   ["INT0255", "国际电商专递-标准"],
@@ -135,9 +140,29 @@ function syncOrderDefaults(data) {
         data.presets.push(structuredClone(preset));
     data.settings.catalogMigrations.push(sfMigration);
   }
+  for (const preset of data.presets || []) {
+    if (!LABEL_SOURCES.includes(preset.labelSource)) preset.labelSource = "物流商官方面单";
+    if (!LABEL_FORMATS.includes(preset.labelFormat)) preset.labelFormat = "PDF";
+    if (!LABEL_PAPERS.includes(preset.paper)) preset.paper = "100×150mm";
+    if (!LABEL_ORIENTATIONS.includes(preset.labelOrientation)) preset.labelOrientation = "纵向";
+    if (!LABEL_SCALE_MODES.includes(preset.labelScaleMode)) preset.labelScaleMode = "原始尺寸";
+    if (!Number.isInteger(Number(preset.labelCopies)) || Number(preset.labelCopies) < 1 || Number(preset.labelCopies) > 9)
+      preset.labelCopies = 1;
+    else preset.labelCopies = Number(preset.labelCopies);
+    if (typeof preset.labelTemplate !== "string") preset.labelTemplate = "";
+  }
   for (const category of data.craftCategories)
     if (!Object.hasOwn(category, "parentId")) category.parentId = "";
   for (const order of data.orders || []) {
+    const subtotal = order.subtotal === null || order.subtotal === "" ? NaN : Number(order.subtotal);
+    if (order.sourceType === "pdf" && Number.isFinite(subtotal) && order.amountBasis !== "subtotal") {
+      const previousAmount = Number(order.amount);
+      if ((order.orderTotal === undefined || order.orderTotal === null || order.orderTotal === "") &&
+          Number.isFinite(previousAmount) && Math.abs(previousAmount - subtotal) > 0.02)
+        order.orderTotal = previousAmount;
+      order.amount = subtotal;
+      order.amountBasis = "subtotal";
+    }
     if (!Object.hasOwn(order, "stockStatus")) order.stockStatus = "有货";
     if (!String(order.craftCategory || "").trim()) order.craftCategory = "未分类";
     if (order.proxyPrintStatus !== undefined && !Object.hasOwn(order, "proxyPrintType"))
@@ -197,10 +222,14 @@ export const catalogs = {
       field("account", "物流账号名称"),
       field("channel", "渠道代码", "text", { required: true }),
       field("productCode", "产品代码"),
+      field("labelSource", "面单来源", "select", { options: LABEL_SOURCES, required: true }),
+      field("labelFormat", "面单文件格式", "select", { options: LABEL_FORMATS, required: true }),
       field("countries", "支持国家（逗号分隔）"),
-      field("paper", "面单规格", "select", {
-        options: ["100×150mm", "100×100mm", "A4"],
-      }),
+      field("paper", "面单纸张", "select", { options: LABEL_PAPERS, required: true }),
+      field("labelOrientation", "打印方向", "select", { options: LABEL_ORIENTATIONS, required: true }),
+      field("labelScaleMode", "缩放方式", "select", { options: LABEL_SCALE_MODES, required: true }),
+      field("labelCopies", "默认份数", "number", { min: 1, required: true }),
+      field("labelTemplate", "自定义模板"),
       field("weightLimit", "重量上限(g)", "number", { min: 1 }),
       field("notes", "使用说明", "textarea"),
     ],
@@ -802,7 +831,7 @@ export class WorkspaceStore {
       values.sku = values.items.map((i) => i.sku || "").filter(Boolean).join(" / ");
       values.quantity = values.items.reduce((sum, i) => sum + i.quantity, 0);
     }
-    if (values.amount == null || values.amount === "") throw new Error("请填写订单总额。");
+    if (values.amount == null || values.amount === "") throw new Error("请填写订单金额（Subtotal）。");
     for (const key of ["store", "externalId"]) values[key] = String(values[key] || "").trim();
     const required = [
       "store",
@@ -1006,6 +1035,16 @@ export class WorkspaceStore {
         orderId,
         provider: p.provider,
         channel: p.channel,
+        presetId: p.id,
+        labelSettings: {
+          source: p.labelSource,
+          format: p.labelFormat,
+          paper: p.paper,
+          orientation: p.labelOrientation,
+          scaleMode: p.labelScaleMode,
+          copies: p.labelCopies,
+          template: p.labelTemplate || "",
+        },
         warehouse: values.warehouse,
         weight,
         fee: Number(values.fee) || 0,
@@ -1232,6 +1271,16 @@ export class WorkspaceStore {
         englishName: String(values.englishName || "").trim(),
         hsCode: String(values.hsCode || "").trim(),
       };
+    if (key === "presets") {
+      values = { ...values, labelCopies: Number(values.labelCopies) };
+      if (!LABEL_SOURCES.includes(values.labelSource) || !LABEL_FORMATS.includes(values.labelFormat) ||
+          !LABEL_PAPERS.includes(values.paper) || !LABEL_ORIENTATIONS.includes(values.labelOrientation) ||
+          !LABEL_SCALE_MODES.includes(values.labelScaleMode) || !Number.isInteger(values.labelCopies) ||
+          values.labelCopies < 1 || values.labelCopies > 9)
+        throw new Error("请选择有效的面单来源、格式、纸张、方向、缩放方式和 1–9 份打印数量。");
+      if (values.labelSource === "自定义打印模板" && !String(values.labelTemplate || "").trim())
+        throw new Error("选择自定义打印模板时，请同时选择模板。");
+    }
     for (const f of config.fields) {
       if (f.required && !String(values[f.key] ?? "").trim())
         throw new Error(`请填写${f.label}。`);

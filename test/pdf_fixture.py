@@ -12,7 +12,7 @@ def order():
                 email="buyer@example.invalid", country="US", countryName="United States", state="Colorado", city="Denver",
                 address="100 Example Street", postal="80237-1132", orderedAt="2026-11-23", deadline="2026-12-02",
                 currency="USD", itemTotal=104.93, discount=20.99, subtotal=83.94, tax=7.68, deliveryFee=0.31,
-                shippingTotal=0, amount=91.93, statedQuantity=7, isGift=True, notes="Test fixture",
+                shippingTotal=0, orderTotal=91.93, amount=83.94, statedQuantity=7, isGift=True, notes="Test fixture",
                 items=[{"title": "Door bells", "sku": "LD-443-6-bells", "variation": None, "customization": None, "quantity": 4,
                         "unitPrice": 14.99, "sourcePage": 1, "imageId": "p1-img1"},
                        {"title": "Temple bells", "sku": "LD-389- ring bells", "variation": None, "customization": None, "quantity": 3,

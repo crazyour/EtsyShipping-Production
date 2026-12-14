@@ -456,6 +456,109 @@ small {
   display: inline-flex;
   align-items: center;
 }
+.label-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.label-config-card {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.label-config-card > header,
+.label-config-card > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+}
+.label-config-card > header {
+  align-items: flex-start;
+  border-bottom: 1px solid var(--line);
+}
+.label-config-card > footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  background: #f8fafc;
+}
+.label-config-card h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.label-config-card header p {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.label-config-body {
+  display: grid;
+  grid-template-columns: 126px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  padding: 18px;
+}
+.label-config-body dl {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 9px 12px;
+  margin: 0;
+}
+.label-config-body dt {
+  color: var(--muted);
+}
+.label-config-body dd {
+  margin: 0;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.label-paper-preview {
+  width: 92px;
+  height: 138px;
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  color: #0f172a;
+  background: #fff;
+  border: 1px solid #94a3b8;
+  box-shadow: 0 6px 16px #0f172a16;
+}
+.label-paper-preview.paper-square {
+  width: 108px;
+  height: 108px;
+}
+.label-paper-preview.paper-a4 {
+  width: 96px;
+  height: 136px;
+}
+.label-paper-preview.is-landscape {
+  width: 126px;
+  height: 84px;
+}
+.label-paper-preview strong,
+.label-paper-preview b {
+  font-size: 10px;
+}
+.label-paper-preview span {
+  display: block;
+  height: 6px;
+  background: #dbeafe;
+}
+.label-paper-preview span + span {
+  width: 68%;
+  background: #e2e8f0;
+}
+.label-paper-preview b {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed #94a3b8;
+  overflow-wrap: anywhere;
+}
 .field-help {
   color: var(--muted);
   display: block;
@@ -1479,6 +1582,14 @@ dialog::backdrop {
   }
   .logistics-grid {
     grid-template-columns: 1fr;
+  }
+  .label-settings-grid {
+    grid-template-columns: 1fr;
+  }
+  .label-config-body {
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px;
   }
   .metric-card {
     padding: 13px 14px;
