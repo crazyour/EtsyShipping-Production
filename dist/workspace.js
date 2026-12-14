@@ -30,6 +30,7 @@ export const pages = {
   returns: "Etsy 人工回填",
   tracking: "物流状态",
   master: "业务设置",
+  logistics: "物流账号",
   settings: "连接与安全",
 };
 const esc = (v) =>
@@ -136,6 +137,22 @@ const options = (list, value) =>
 function fields(definitions, values = {}) {
   return `<div class="form-grid">${definitions.map((f) => `<div class="form-field ${f.type === "textarea" ? "span-2" : ""}"><label for="field-${f.key}">${esc(f.label)}${f.required ? ' <span aria-hidden="true">*</span>' : ""}</label>${f.type === "select" ? `<select id="field-${f.key}" name="${f.key}" ${f.required ? "required" : ""}>${options(f.options, values[f.key])}</select>` : f.type === "textarea" ? `<textarea id="field-${f.key}" name="${f.key}" rows="3" ${f.required ? "required" : ""} maxlength="${f.maxLength ?? 4000}">${esc(values[f.key])}</textarea>` : `<input id="field-${f.key}" name="${f.key}" type="${f.type}" value="${esc(values[f.key])}" ${f.required ? "required" : ""} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.type === "number" ? 'step="any"' : ""} maxlength="500">`}</div>`).join("")}</div>`;
 }
+const logisticsDefaults = [
+  { id: "yuntu", name: "云途物流", loginUrl: "https://passport.yunexpress.cn/", docsUrl: "https://open.yunexpress.cn/openApi/doc?type=article&mid=1651108581694787586&pid=1651109970932158466&id=1651110265481351169", guide: "客户编号与 ApiSecret 由业务部门开通；后台如有“API寄件 / 接口密钥”入口，可在该入口申请。", fields: [["customerNumber", "客户编号", true, false], ["apiSecret", "ApiSecret", true, true], ["apiBaseUrl", "正式 API 根地址", false, false]] },
+  { id: "yanwen", name: "燕文物流", loginUrl: "https://dispatch.yanwentech.com/", docsUrl: "https://opendocs.yw56.com.cn/webfile/6993833547773513728/", guide: "客户中心 → 账号管理 → 制单账号管理，查看客户号和 apiToken。", fields: [["customerId", "客户号（user_id）", true, false], ["apiToken", "apiToken", true, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
+  { id: "fourpx", name: "递四方 4PX", loginUrl: "https://open.asia.4px.com/login", docsUrl: "https://open.asia.4px.com/apiInfo/merchant", guide: "FOP 开放平台 → 企业认证 → 接入管理 → 我的 APP → 新增；审核通过后取得 AppKey 和 AppSecret。", fields: [["appKey", "AppKey", true, false], ["appSecret", "AppSecret", true, true], ["accessToken", "Access Token（商户直连可留空）", false, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
+  { id: "cainiao", name: "菜鸟国际快递", loginUrl: "https://gpn.cainiao.com/home", docsUrl: "https://gpn.cainiao.com/helpdetail?slug=kxgdowiavqfh1qst", guide: "确认企业账号后新建自研应用，取得 AppKey、签名 appSecret、资源 Code；账号 ID 在个人中心查看。", fields: [["appKey", "AppKey", true, false], ["appSecret", "签名 appSecret", true, true], ["resourceCode", "资源 Code", true, false], ["accountId", "菜鸟账号 ID", true, false], ["apiBaseUrl", "正式 API 地址", false, false]] },
+  { id: "takesend", name: "泰嘉物流", loginUrl: "https://k5.takesend.com/", docsUrl: "https://www.takesend.com/API/", guide: "官网仅公开说明提供 API 服务，客户号、密钥和完整文档需要联系客户经理开通。", fields: [["customerCode", "API 客户号", true, false], ["apiKey", "API 密钥", true, true], ["apiBaseUrl", "正式 API 地址", true, false]] },
+  { id: "zheyu", name: "上海哲誉", loginUrl: "", docsUrl: "", guide: "现有资料包含客户编码和 API 验证码，但仍需确认签发方、正式接口地址及签名规则。", fields: [["customerCode", "客户编码", true, false], ["verificationCode", "API 验证码", true, true], ["apiBaseUrl", "正式 API 地址", true, false]] },
+  { id: "jiehang", name: "杰航国际", loginUrl: "https://xt.jiehang.net/new_index.jsp", docsUrl: "", guide: "客户后台未公开完整 API 申请说明，需要杰航或系统服务商提供 ClientId、Token 与接口文档。", fields: [["clientId", "ClientId", true, false], ["token", "Token", true, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
+].map((provider) => ({ ...provider, configured: false, updatedAt: "", fields: provider.fields.map(([key, label, required, secret]) => ({ key, label, required, secret, configured: false, hint: "" })) }));
+
+function logisticsFields(provider) {
+  return `<div class="form-grid">${provider.fields.map((field) => {
+    const configured = field.configured ? "已保存；留空则保持不变" : "";
+    return `<div class="form-field"><label for="logistics-${esc(field.key)}">${esc(field.label)}${field.required ? ' <span aria-hidden="true">*</span>' : ""}</label><input id="logistics-${esc(field.key)}" name="${esc(field.key)}" type="${field.secret ? "password" : "text"}" autocomplete="off" placeholder="${esc(configured)}" ${field.required && !field.configured ? "required" : ""} maxlength="1000"><small class="field-help">${field.secret ? "密钥保存后不再回显。" : field.hint ? `当前：${esc(field.hint)}` : ""}</small></div>`;
+  }).join("")}</div>`;
+}
 function download(name, content, type = "text/plain;charset=utf-8") {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const a = document.createElement("a");
@@ -171,6 +188,10 @@ export class WorkspaceUI {
     this.proxyStockFilter = "";
     this.pageNumber = 1;
     this.selected = new Set();
+    this.logisticsProviders = logisticsDefaults;
+    this.logisticsLoading = false;
+    this.logisticsLoaded = false;
+    this.logisticsError = "";
     this.clickHandler = (e) => {
       const image = this.viewableImage(e.target);
       if (image) {
@@ -362,6 +383,8 @@ export class WorkspaceUI {
     this.pageNumber = 1;
     this.selected.clear();
     this.render();
+    if (page === "logistics" && this.apiAdmin && !this.logisticsLoaded && !this.logisticsLoading)
+      this.loadLogisticsProviders();
   }
   render() {
     if (!this.active) return;
@@ -381,6 +404,7 @@ export class WorkspaceUI {
       returns: () => this.returns(),
       tracking: () => this.tracking(),
       master: () => this.catalogPage(),
+      logistics: () => this.logisticsPage(),
       settings: () => this.settings(),
     };
     this.releaseImages(this.root);
@@ -1619,6 +1643,59 @@ export class WorkspaceUI {
       ),
     );
   }
+  async loadLogisticsProviders(force = false) {
+    if (!this.apiAdmin || (this.logisticsLoading && !force)) return;
+    this.logisticsLoading = true;
+    this.logisticsError = "";
+    if (this.page === "logistics") this.render();
+    try {
+      const result = await this.request("/api/logistics");
+      if (!Array.isArray(result.providers)) throw new Error("物流账号状态格式无效。");
+      this.logisticsProviders = result.providers;
+      this.logisticsLoaded = true;
+    } catch (error) {
+      this.logisticsError = error.message;
+    } finally {
+      this.logisticsLoading = false;
+      if (this.page === "logistics") this.render();
+    }
+  }
+  logisticsPage() {
+    const providers = this.logisticsProviders.length ? this.logisticsProviders : logisticsDefaults;
+    const cards = providers.map((provider) => {
+      const required = provider.fields.filter((field) => field.required).map((field) => field.label).join("、");
+      const links = [
+        provider.loginUrl ? `<a class="action-button" href="${esc(provider.loginUrl)}" target="_blank" rel="noopener noreferrer">打开官网后台</a>` : "",
+        provider.docsUrl ? `<a class="action-button" href="${esc(provider.docsUrl)}" target="_blank" rel="noopener noreferrer">查看官方文档</a>` : "",
+      ].join("");
+      return `<article class="logistics-card"><div class="logistics-card-head"><div><h2>${esc(provider.name)}</h2><p>${esc(provider.guide)}</p></div>${tag(provider.configured ? "已配置" : "待配置")}</div><dl class="logistics-summary"><dt>必需凭证</dt><dd>${esc(required || "请联系物流商确认")}</dd><dt>最近更新</dt><dd>${provider.updatedAt ? date(provider.updatedAt) : "尚未保存"}</dd></dl><div class="logistics-card-actions">${links}${this.apiAdmin ? btn(provider.configured ? "更新 API 凭证" : "配置 API 凭证", "logistics-edit", provider.id, !provider.configured) : ""}</div></article>`;
+    }).join("");
+    const notice = !this.apiAdmin
+      ? '<p class="notice" role="status">当前是本机演练模式。物流 API 凭证只能由部署后的站点管理员保存，且不会进入浏览器备份。</p>'
+      : this.logisticsError
+        ? `<p class="notice logistics-error" role="alert">无法读取物流账号状态：${esc(this.logisticsError)} ${btn("重试", "logistics-refresh")}</p>`
+        : '<p class="notice" role="status">这里只保存 API 客户号和密钥，不保存物流商网页后台密码。密钥由服务端加密保存，页面只显示配置状态，不回显明文。</p>';
+    return this.heading("物流账号", this.apiAdmin ? btn("刷新状态", "logistics-refresh") : "") +
+      notice + (this.logisticsLoading ? '<div class="empty-state compact"><h2>正在读取物流账号状态…</h2></div>' : `<section class="logistics-grid" aria-label="物流 API 账号">${cards}</section>`);
+  }
+  logisticsForm(id) {
+    if (!this.apiAdmin) throw new Error("仅部署后的站点管理员可以配置物流 API 凭证。");
+    const provider = this.logisticsProviders.find((item) => item.id === id);
+    if (!provider) throw new Error("物流商不存在。");
+    this.dialogForm(
+      `${provider.configured ? "更新" : "配置"}${provider.name} API`,
+      `<p class="notice">${esc(provider.guide)} 已保存字段留空时保持原值；密钥保存后不会再次显示。</p>${logisticsFields(provider)}`,
+      async (values) => {
+        const clean = Object.fromEntries(Object.entries(values).filter(([, value]) => String(value).trim()));
+        const saved = await this.request("/api/logistics", { method: "POST", body: JSON.stringify({ provider: id, values: clean }) });
+        this.logisticsProviders = this.logisticsProviders.map((item) => item.id === id ? saved : item);
+        this.logisticsLoaded = true;
+        this.toast(`${provider.name} API 凭证已安全保存`);
+      },
+      "加密保存",
+      true,
+    );
+  }
   settings() {
     return (
       this.heading("连接与安全") +
@@ -1703,6 +1780,12 @@ export class WorkspaceUI {
     switch (action) {
       case "goto":
         document.querySelector(`[data-page="${id}"]`)?.click();
+        break;
+      case "logistics-refresh":
+        await this.loadLogisticsProviders(true);
+        break;
+      case "logistics-edit":
+        this.logisticsForm(id);
         break;
       case "new-order":
         this.orderForm();

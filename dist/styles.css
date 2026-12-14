@@ -402,6 +402,69 @@ small {
 .section > .notice {
   margin: 14px 16px 0;
 }
+.logistics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.logistics-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 3px solid #2563eb;
+  border-radius: 6px;
+  padding: 18px;
+  min-width: 0;
+}
+.logistics-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.logistics-card-head h2 {
+  font-size: 16px;
+  margin-bottom: 5px;
+}
+.logistics-card-head p {
+  color: var(--muted);
+  margin: 0 0 14px;
+}
+.logistics-summary {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0 0 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.logistics-summary dt {
+  color: var(--muted);
+}
+.logistics-summary dd {
+  margin: 0;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.logistics-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.logistics-card-actions a {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+.field-help {
+  color: var(--muted);
+  display: block;
+  min-height: 18px;
+  margin-top: 4px;
+}
+.empty-state.compact {
+  min-height: 180px;
+}
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1413,6 +1476,9 @@ dialog::backdrop {
   .metric-grid {
     grid-template-columns: 1fr 1fr;
     gap: 10px;
+  }
+  .logistics-grid {
+    grid-template-columns: 1fr;
   }
   .metric-card {
     padding: 13px 14px;

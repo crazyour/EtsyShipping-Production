@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import handler from "../api/bridge.js";
 import workspaceHandler from "../api/workspace.js";
+import logisticsHandler from "../api/logistics.js";
 import { sharedFixture, exampleOrder } from "./shared-fixture.mjs";
 import { adminSetup } from "../lib/admin-config.mjs";
 
 function fixture() {
-  const names = ["VERCEL", "SITE_ADMIN_USERNAME", "SITE_ADMIN_PASSWORD", "SITE_SESSION_SECRET", "ETSY_CONFIG_ENCRYPTION_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "SITE_PUBLIC_ORIGIN", "OPENAI_API_KEY"];
+  const names = ["VERCEL", "SITE_ADMIN_USERNAME", "SITE_ADMIN_PASSWORD", "SITE_SESSION_SECRET", "ETSY_CONFIG_ENCRYPTION_KEY", "LOGISTICS_CONFIG_ENCRYPTION_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "SITE_PUBLIC_ORIGIN", "OPENAI_API_KEY"];
   const previous = Object.fromEntries(names.map((k) => [k, process.env[k]]));
   Object.assign(process.env, { VERCEL: "1", SITE_ADMIN_USERNAME: "admin", SITE_ADMIN_PASSWORD: "test-password",
-    SITE_SESSION_SECRET: Buffer.alloc(32, 7).toString("base64"), UPSTASH_REDIS_REST_URL: "https://test.upstash.io",
+    SITE_SESSION_SECRET: Buffer.alloc(32, 7).toString("base64"), LOGISTICS_CONFIG_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString("base64"), UPSTASH_REDIS_REST_URL: "https://test.upstash.io",
     UPSTASH_REDIS_REST_TOKEN: "test-redis-secret", SITE_PUBLIC_ORIGIN: "https://test.example", OPENAI_API_KEY: "test-openai-secret" });
   const originalFetch = globalThis.fetch, kv = new Map(), expires = new Map();
   const shared = sharedFixture();
@@ -21,10 +22,12 @@ function fixture() {
     if (unavailable) throw new Error("private error");
     const [cmd, ...args] = JSON.parse(options.body);
     let result;
-    if ((cmd === "GET" && args[0].startsWith("{")) || (cmd === "EVAL" && !args[0].includes("INCR"))) result = await shared.run([cmd, ...args]);
+    if ((cmd === "GET" && args[0].includes(":workspace:v1")) || (cmd === "EVAL" && !args[0].includes("INCR"))) result = await shared.run([cmd, ...args]);
     else if (cmd === "SET") {
-      assert.equal(args[2], "EX");
-      kv.set(args[0], args[1]); expires.set(args[0], Date.now() + args[3] * 1000); result = "OK";
+      kv.set(args[0], args[1]);
+      if (args[2] === "EX") expires.set(args[0], Date.now() + args[3] * 1000);
+      else assert.equal(args.length, 2);
+      result = "OK";
     }
     else if (cmd === "GET") {
       if (expires.get(args[0]) <= Date.now()) { kv.delete(args[0]); expires.delete(args[0]); }
@@ -39,7 +42,8 @@ function fixture() {
     const request = Object.assign(Readable.from([]), { url: route.startsWith("/api/") ? route : `/api/bridge?route=${route}`, method, body,
       headers: { host: "test.example", origin: "https://test.example", "x-admin-action": "1", cookie: session, ...headers } });
     const result = {};
-    await (route.startsWith("/api/workspace") ? workspaceHandler : handler)(request, { writeHead(status, headers) { Object.assign(result, { status, headers }); }, end(value) { result.data = JSON.parse(value); } });
+    const routeHandler = route.startsWith("/api/workspace") ? workspaceHandler : route.startsWith("/api/logistics") ? logisticsHandler : handler;
+    await routeHandler(request, { writeHead(status, headers) { Object.assign(result, { status, headers }); }, end(value) { result.data = JSON.parse(value); } });
     return result;
   }
   return { call, kv, expires, login: () => call("login", { method: "POST", body: { userName: "admin", password: process.env.SITE_ADMIN_PASSWORD } }),
@@ -145,5 +149,27 @@ test("shared workspace uses the existing admin session for records and files acr
     f.outage();
     const result = await f.call("/api/workspace", { session: second });
     assert.equal(result.status, 503); assert.doesNotMatch(JSON.stringify(result), /private error|test-redis-secret/);
+  } finally { f.restore(); }
+});
+
+test("物流凭证接口仅允许站点管理员，并且不回传明文密钥", async () => {
+  const f = fixture();
+  try {
+    assert.equal((await f.call("/api/logistics")).status, 403);
+    const session = sessionOf(await f.login());
+    const saved = await f.call("/api/logistics", { method: "POST", session, body: {
+      provider: "yanwen", values: { customerId: "CUSTOMER-01", apiToken: "private-token" },
+    } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.data.configured, true);
+    assert.doesNotMatch(JSON.stringify(saved.data), /private-token/);
+    const status = await f.call("/api/logistics", { session });
+    assert.equal(status.status, 200);
+    assert.equal(status.data.providers.find((provider) => provider.id === "yanwen").configured, true);
+    assert.doesNotMatch(JSON.stringify(status.data), /private-token/);
+    const stored = [...f.kv.entries()].find(([key]) => key.includes(":logistics:v1:yanwen"))?.[1] || "";
+    assert.ok(stored);
+    assert.doesNotMatch(stored, /CUSTOMER-01|private-token/);
+    assert.equal((await f.call("/api/logistics", { method: "POST", session, body: { provider: "yanwen", values: {} }, headers: { origin: "https://evil.example" } })).status, 403);
   } finally { f.restore(); }
 });

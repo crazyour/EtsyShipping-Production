@@ -15,6 +15,9 @@
     },
     "api/workspace.js": {
       "maxDuration": 60
+    },
+    "api/logistics.js": {
+      "maxDuration": 60
     }
   },
   "headers": [
