@@ -69,7 +69,8 @@ try {
   }
   assert.equal(await page.locator('[data-page="admin"]').count(), 0);
   await navigate("logistics");
-  assert.match(await page.locator("#pageContent").innerText(), /云途物流[\s\S]*燕文物流[\s\S]*递四方 4PX[\s\S]*菜鸟国际快递/);
+  assert.match(await page.locator("#pageContent").innerText(), /云途物流[\s\S]*燕文物流[\s\S]*递四方 4PX[\s\S]*菜鸟国际快递[\s\S]*顺丰国际/);
+  assert.equal(await page.locator(".logistics-card").count(), 8);
   assert.match(await page.locator("#pageContent").innerText(), /本机演练模式/);
   assert.equal(await page.locator('[data-action="logistics-edit"]').count(), 0);
   await navigate("master");

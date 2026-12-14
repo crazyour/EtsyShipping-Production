@@ -6,6 +6,7 @@ import {
   seedWorkspace,
   csvEncode,
   csvParse,
+  SF_INTERNATIONAL_PRESETS,
 } from "../dist/workspace-store.js";
 const memory = () => ({
   value: null,
@@ -257,6 +258,22 @@ test("historical orders without inventory status default to in stock", () => {
   assert.equal(store.data.craftCategories[0].parentId, "");
   store.saveSettings(store.data.settings);
   assert.equal(JSON.parse(storage.value).orders.every((row) => row.stockStatus === "有货"), true);
+});
+test("顺丰国际最新渠道自动补入，旧小包移除且待确认渠道保持禁用", () => {
+  const storage = memory(), legacy = seedWorkspace();
+  legacy.presets = legacy.presets.filter((row) => row.provider !== "SF IECS");
+  legacy.presets.push({ id: "P-SF-INT0054", name: "国际小包", provider: "SF IECS", channel: "INT0054", productCode: "INT0054", enabled: true });
+  legacy.settings.catalogMigrations = [];
+  storage.value = JSON.stringify(legacy);
+  const store = new WorkspaceStore(storage);
+  assert.deepEqual(
+    store.data.presets.filter((row) => row.provider === "SF IECS").map((row) => [row.name, row.productCode]),
+    SF_INTERNATIONAL_PRESETS.map((row) => [row.name, row.productCode]),
+  );
+  assert.equal(store.data.presets.some((row) => row.productCode === "INT0054"), false);
+  assert.equal(store.data.presets.filter((row) => row.provider === "SF IECS" && !row.productCode).every((row) => row.enabled === false), true);
+  const reloaded = new WorkspaceStore({ ...memory(), value: JSON.stringify(store.data) });
+  assert.equal(reloaded.data.presets.filter((row) => row.provider === "SF IECS").length, 6);
 });
 test("admins create craft categories and orders keep a valid category", () => {
   const store = new WorkspaceStore(memory());

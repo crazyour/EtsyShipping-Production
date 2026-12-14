@@ -48,6 +48,48 @@ export const ORDER_STATES = [
 ];
 export const STOCK_STATES = ["有货", "缺货"];
 export const PROXY_PRINT_TYPES = ["库存货", "非库存货"];
+export const SF_INTERNATIONAL_PRESETS = [
+  ["INT0263", "国际电商专递-CD"],
+  ["INT0255", "国际电商专递-标准"],
+  ["INT0753", "国际电商专递-丰选"],
+  ["INT0257", "国际电商专递-快速"],
+].map(([productCode, name]) => ({
+  id: `P-SF-${productCode}`,
+  name,
+  provider: "SF IECS",
+  channel: productCode,
+  productCode,
+  countries: "",
+  weightLimit: "",
+  paper: "100×150mm",
+  notes: "需在顺丰顾客编码下开通该国际件产品权限后使用。",
+  enabled: true,
+})).concat([
+  {
+    id: "P-SF-PENDING-EU-BULKY",
+    name: "欧洲-泡货专线",
+    provider: "SF IECS",
+    channel: "PENDING-EU-BULKY",
+    productCode: "",
+    countries: "",
+    weightLimit: "",
+    paper: "100×150mm",
+    notes: "尚未提供顺丰产品代码；确认 expressTypeId/产品代码并开通账户权限前不可下单。",
+    enabled: false,
+  },
+  {
+    id: "P-SF-PENDING-SENSITIVE",
+    name: "敏货电商专递",
+    provider: "SF IECS",
+    channel: "PENDING-SENSITIVE",
+    productCode: "",
+    countries: "",
+    weightLimit: "",
+    paper: "100×150mm",
+    notes: "尚未提供顺丰产品代码；确认 expressTypeId/产品代码并开通账户权限前不可下单。",
+    enabled: false,
+  },
+]);
 export const TASK_STATES = [
   "待领取",
   "拣货中",
@@ -82,6 +124,17 @@ function syncOrderDefaults(data) {
   if (!Array.isArray(data.customsCategories)) data.customsCategories = [];
   if (!Array.isArray(data.craftCategories))
     data.craftCategories = [{ id: "CRAFT-UNCATEGORIZED", name: "未分类", parentId: "", notes: "旧订单及尚未归类的订单", enabled: true }];
+  if (!data.settings || typeof data.settings !== "object") data.settings = {};
+  if (!Array.isArray(data.settings.catalogMigrations)) data.settings.catalogMigrations = [];
+  const sfMigration = "sf-international-products-2026-12-14-v2";
+  if (!data.settings.catalogMigrations.includes(sfMigration)) {
+    if (!Array.isArray(data.presets)) data.presets = [];
+    data.presets = data.presets.filter((row) => !(row.provider === "SF IECS" && row.productCode === "INT0054"));
+    for (const preset of SF_INTERNATIONAL_PRESETS)
+      if (!data.presets.some((row) => row.id === preset.id || (preset.productCode && row.productCode === preset.productCode)))
+        data.presets.push(structuredClone(preset));
+    data.settings.catalogMigrations.push(sfMigration);
+  }
   for (const category of data.craftCategories)
     if (!Object.hasOwn(category, "parentId")) category.parentId = "";
   for (const order of data.orders || []) {
@@ -458,16 +511,7 @@ export function seedWorkspace() {
         paper: "100×150mm",
         enabled: true,
       },
-      {
-        id: "P-02",
-        name: "顺丰国际标快",
-        provider: "SF IECS",
-        channel: "演练国际标快",
-        countries: "US,CA,JP",
-        weightLimit: 5000,
-        paper: "100×150mm",
-        enabled: true,
-      },
+      ...structuredClone(SF_INTERNATIONAL_PRESETS),
     ],
     skus: [
       {

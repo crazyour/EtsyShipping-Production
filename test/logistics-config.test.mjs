@@ -49,8 +49,38 @@ test("更新时空字段保留原凭证，并拒绝未知字段和不安全地�
     await f.service.save("jiehang", { clientId: "CLIENT", token: "first-token" }, "admin");
     assert.equal((await f.service.save("jiehang", { token: "" }, "admin")).configured, true);
     await assert.rejects(() => f.service.save("jiehang", { password: "browser-password" }, "admin"), /未知字段/);
-    await assert.rejects(() => f.service.save("takesend", { customerCode: "C1", apiKey: "K1", apiBaseUrl: "http:\/\/example.com" }, "admin"), /必须使用 HTTPS/);
+    await assert.rejects(() => f.service.save("takesend", { clientId: "C1", authToken: "K1", apiBaseUrl: "http:\/\/example.com" }, "admin"), /必须使用 HTTPS/);
     await assert.rejects(() => f.service.save("unknown", {}, "admin"), /不支持的物流商/);
+  } finally { f.restore(); }
+});
+
+test("泰嘉使用 PDF 指定的 clientid 和 authtoken，不冒充上海哲誉凭证", async () => {
+  const f = fixture();
+  try {
+    const takesend = await f.service.save("takesend", { clientId: "KH-CODE", authToken: "TOKEN" }, "admin");
+    assert.equal(takesend.configured, true);
+    assert.deepEqual(
+      takesend.fields.filter((field) => field.required).map((field) => field.key),
+      ["clientId", "authToken"],
+    );
+    const listed = await f.service.list();
+    assert.equal(listed.providers.find((item) => item.id === "zheyu").configured, false);
+  } finally { f.restore(); }
+});
+
+test("顺丰国际要求三项专属凭证并自动使用官方生产地址", async () => {
+  const f = fixture();
+  try {
+    await assert.rejects(
+      () => f.service.save("sfInternational", { partnerId: "PARTNER", checkWord: "SECRET" }, "admin"),
+      /国际件客户编码/,
+    );
+    const saved = await f.service.save("sfInternational", {
+      partnerId: "PARTNER", checkWord: "SECRET", customerCode: "IUOP-CUSTOMER",
+    }, "admin");
+    assert.equal(saved.configured, true);
+    assert.equal(saved.fields.find((field) => field.key === "apiBaseUrl").configured, true);
+    assert.equal(saved.fields.find((field) => field.key === "checkWord").hint, "");
   } finally { f.restore(); }
 });
 
