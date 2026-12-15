@@ -52,7 +52,7 @@ test("只有泰嘉明确成功并返回公司单号才确认正式下单", () =>
   assert.throws(() => parseTakesendCreated({ statusCode: "success", returnDatas: [] }, "A"), /无法确认/);
 });
 
-test("正式下单只发送一次，回写真实单号并保留幂等结果", async () => {
+test("正式下单发送一次并回写真实单号", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
   try {
@@ -69,10 +69,8 @@ test("正式下单只发送一次，回写真实单号并保留幂等结果", as
     });
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     const first = await f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin");
-    const second = await f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin");
     assert.equal(calls, 1);
     assert.equal(first.carrierResponse, carrierRaw);
-    assert.equal(first.shipmentId, second.shipmentId);
     const saved = JSON.parse(f.values.get(`${workspacePrefix()}:data`));
     assert.equal(saved.shipments[0].tracking, "TR1");
     assert.equal(saved.shipments[0].live.corpBillid, "CORP1");
@@ -116,27 +114,24 @@ test("缺少 SKU、报关品类和仓库资料时仍请求泰嘉并记录其成�
   }
 });
 
-test("泰嘉超时后锁定该订单，防止用户重试造成双单", async () => {
+test("泰嘉超时后再次点击会重新请求，旧锁记录不阻拦", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
-  const oldLive = process.env.TAKESEND_LIVE_ENABLED;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString("base64");
-  process.env.TAKESEND_LIVE_ENABLED = "1";
   try {
     let calls = 0;
     const f = fixture(async () => { calls++; throw new Error("timeout"); });
+    f.values.set(`${workspacePrefix()}:live:takesend:ORD-LIVE`, JSON.stringify({ state: "unknown" }));
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /结果未知/);
-    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /勿重复提交/);
-    assert.equal(calls, 1);
+    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /结果未知/);
+    assert.equal(calls, 2);
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
-    if (oldLive === undefined) delete process.env.TAKESEND_LIVE_ENABLED;
-    else process.env.TAKESEND_LIVE_ENABLED = oldLive;
   }
 });
 
-test("泰嘉接口 HTTP 错误保留完整原始返回且请求不会重复发送", async () => {
+test("泰嘉接口 HTTP 错误保留完整原始返回且再次点击重新请求", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
   try {
@@ -152,8 +147,11 @@ test("泰嘉接口 HTTP 错误保留完整原始返回且请求不会重复发�
       assert.equal(error.carrierResponse, carrierRaw);
       return true;
     });
-    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /勿重复提交/);
-    assert.equal(calls, 1);
+    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), (error) => {
+      assert.equal(error.carrierResponse, carrierRaw);
+      return true;
+    });
+    assert.equal(calls, 2);
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;

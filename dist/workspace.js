@@ -1257,7 +1257,7 @@ export class WorkspaceUI {
         const takesend = provider.value === "泰嘉物流";
         const reviewText = form.querySelector("#shipmentReviewText");
         if (reviewText) reviewText.textContent = takesend
-          ? "我确认向泰嘉提交当前订单，接口可能创建真实物流单"
+          ? "我确认每次点击都会重新向泰嘉提交，可能创建重复的真实物流单"
           : "已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则";
         for (const key of ["warehouse", "weight", "customsCategoryId"]) {
           const input = form.querySelector(`#field-${key}`);
