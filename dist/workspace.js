@@ -137,6 +137,7 @@ const options = (list, value) =>
     .join("");
 const presetProviderName = (preset) =>
   preset.provider === "其他" ? preset.providerName || "其他" : preset.provider;
+const isJiehangProvider = (name) => /杰航|jiehang/i.test(String(name || ""));
 function fields(definitions, values = {}) {
   return `<div class="form-grid">${definitions.map((f) => `<div class="form-field ${f.type === "textarea" ? "span-2" : ""}"><label for="field-${f.key}">${esc(f.label)}${f.required ? ' <span aria-hidden="true">*</span>' : ""}</label>${f.type === "select" ? `<select id="field-${f.key}" name="${f.key}" ${f.required ? "required" : ""}>${options(f.options, values[f.key])}</select>` : f.type === "textarea" ? `<textarea id="field-${f.key}" name="${f.key}" rows="3" ${f.required ? "required" : ""} maxlength="${f.maxLength ?? 4000}">${esc(values[f.key])}</textarea>` : `<input id="field-${f.key}" name="${f.key}" type="${f.type}" value="${esc(values[f.key])}" ${f.required ? "required" : ""} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.type === "number" ? 'step="any"' : ""} maxlength="500">`}</div>`).join("")}</div>`;
 }
@@ -148,7 +149,7 @@ const logisticsDefaults = [
   { id: "sfInternational", name: "顺丰国际", loginUrl: "https://open.sf-express.com/", docsUrl: "https://open.sf-express.com/Api/ApiDetails?level3=852", guide: "丰桥开放平台创建应用后取得顾客编码和生产校验码，关联 COM_RECE_IUOP_* 国际件 API；国际件客户编码在 IUOP 商家后台申请。", fields: [["partnerId", "顾客编码（partnerID）", true, false], ["checkWord", "生产校验码（checkWord）", true, true], ["customerCode", "国际件客户编码（customerCode）", true, false], ["monthlyCard", "运费月结卡号（走月结时填）", false, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
   { id: "takesend", name: "泰嘉物流", loginUrl: "https://k5.takesend.com/", docsUrl: "https://www.takesend.com/API/", guide: "现存配置采用 K5 通用接口，但泰嘉反馈不是其电商小包接口。真实下单已暂停；请提供泰嘉指定的电商小包 API 文档。", fields: [["clientId", "客户编码（clientid）", true, false], ["authToken", "API 验证码（authtoken/token）", true, true], ["apiBaseUrl", "API 根地址（按泰嘉文档）", false, false]] },
   { id: "zheyu", name: "上海哲誉", loginUrl: "", docsUrl: "", guide: "尚未收到上海哲誉的专属 API 凭证和官方文档；已确认现有客户编码和验证码属于泰嘉，不得用于哲誉。", fields: [["customerCode", "客户编码", true, false], ["verificationCode", "API 验证码", true, true], ["apiBaseUrl", "HTTPS 正式 API 地址", true, false]] },
-  { id: "jiehang", name: "杰航国际", loginUrl: "https://xt.jiehang.net/new_index.jsp", docsUrl: "https://xt.jiehang.net/sysstyle/clientApi/New-k5-API.pdf", guide: "官方接口文档要求单独的 Clientid 和 Token，两者均由物流商提供；网页登录密码不能当作 Token。", fields: [["clientId", "ClientId", true, false], ["token", "Token", true, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
+  { id: "jiehang", name: "杰航国际", loginUrl: "https://xt.jiehang.net/new_index.jsp", docsUrl: "https://xt.jiehang.net/sysstyle/clientApi/New-k5-API.pdf", guide: "正式打单接口尚未接入，发货草稿暂不生成杰航演练单。官方文档要求单独的 ClientId 和 Token；网页登录密码不能当作 Token。", fields: [["clientId", "ClientId", true, false], ["token", "Token", true, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
 ].map((provider) => ({ ...provider, configured: false, updatedAt: "", fields: provider.fields.map(([key, label, required, secret]) => ({ key, label, required, secret, configured: false, hint: "" })) }));
 
 function logisticsFields(provider) {
@@ -1184,7 +1185,7 @@ export class WorkspaceUI {
     const initialCustoms = customsCategories.length === 1 ? customsCategories[0].id : "";
     this.dialogForm(
       "发货草稿 · " + o.number,
-      `<p class="notice" id="shipmentModeNotice">请选择物流公司。泰嘉电商小包接口待确认，正式下单已暂停；其他物流公司目前只创建演练单。</p>
+      `<p class="notice" id="shipmentModeNotice">请选择物流公司。泰嘉和杰航的正式接口待确认，暂不创建物流单；其他物流公司目前只创建演练单。</p>
       <section class="shipping-review-section" aria-labelledby="shippingProductReview"><h3 id="shippingProductReview">商品、规格与定制内容（打单前核对）</h3>${this.shippingProducts(o)}</section>
       ${!customsCategories.length ? '<p class="notice" role="alert">还没有可用的报关品类。请先到“业务设置 → 报关品类”维护海关编码和欧盟代码。</p>' : ""}
       ${fields([
@@ -1204,6 +1205,7 @@ export class WorkspaceUI {
         const { provider, ...shipmentValues } = v;
         let result;
         if (provider === "泰嘉物流") throw new Error("泰嘉电商小包接口待确认，正式下单已暂停。请先取得泰嘉指定的接口文档。");
+        if (isJiehangProvider(provider)) throw new Error("杰航正式打单接口尚未接入，不能创建演练物流单。请先核对杰航 API 文档和账号权限。");
         result = await this.store.createShipment(id, shipmentValues);
         this.toast(result.stockStatus === "有货"
           ? `已加入代打单（有货），并扣减 ${result.deductions.reduce((sum, item) => sum + item.quantity, 0)} 件库存`
@@ -1225,10 +1227,13 @@ export class WorkspaceUI {
         const submit = form.querySelector('[type="submit"]');
         if (notice) notice.textContent = provider.value === "泰嘉物流"
           ? "泰嘉反馈当前接口并非电商小包接口，正式下单已暂停。请先取得泰嘉指定的电商小包 API 文档。"
-          : "这家物流商尚未接入正式打单，目前仅创建演练物流单。";
+          : isJiehangProvider(provider.value)
+            ? "杰航正式打单接口尚未接入，暂不生成演练物流单。请先核对杰航 API 文档、ClientId、Token 和渠道权限。"
+            : "这家物流商尚未接入正式打单，目前仅创建演练物流单。";
         if (submit) {
-          submit.textContent = provider.value === "泰嘉物流" ? "待确认泰嘉接口" : "创建演练物流单";
-          submit.disabled = provider.value === "泰嘉物流";
+          submit.textContent = provider.value === "泰嘉物流" ? "待确认泰嘉接口"
+            : isJiehangProvider(provider.value) ? "待确认杰航接口" : "创建演练物流单";
+          submit.disabled = provider.value === "泰嘉物流" || isJiehangProvider(provider.value);
         }
         preset.disabled = !provider.value;
         preset.innerHTML = options([
