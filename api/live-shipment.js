@@ -38,6 +38,7 @@ export default async function handler(request, response) {
     response.end(JSON.stringify(result));
   } catch (error) {
     response.writeHead(error.status || 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" });
-    response.end(JSON.stringify({ error: error.status ? error.message : "正式打单暂不可用，请刷新并核对泰嘉后台。" }));
+    response.end(JSON.stringify({ error: error.status ? error.message : "正式打单暂不可用，请刷新并核对泰嘉后台。",
+      ...(typeof error.carrierResponse === "string" ? { carrierResponse: error.carrierResponse } : {}) }));
   }
 }

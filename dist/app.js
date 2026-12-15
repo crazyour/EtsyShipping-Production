@@ -53,6 +53,7 @@ async function request(path, options = {}) {
       data.error || data.detail || `请求失败（${response.status}）`,
     );
     err.status = response.status;
+    if (typeof data.carrierResponse === "string") err.carrierResponse = data.carrierResponse;
     throw err;
   }
   return data;

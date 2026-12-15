@@ -57,18 +57,21 @@ test("正式下单只发送一次，回写真实单号并保留幂等结果", as
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
   try {
     let calls = 0;
+    let carrierRaw;
     const f = fixture(async (url, options) => {
       calls++;
       assert.equal(url, "http://k5.takesend.com:8180/PostInterfaceService?method=createOrder");
       const request = JSON.parse(options.body);
       assert.equal(request.Verify.Clientid, "CID");
-      return new Response(JSON.stringify({ statusCode: "success", returnDatas: [{ statusCode: "success",
-        customerNumber: request.OrderDatas[0].CustomerNumber, corpBillid: "CORP1", trackNumber: "TR1" }] }), { status: 200 });
+      carrierRaw = JSON.stringify({ statusCode: "success", returnDatas: [{ statusCode: "success",
+        customerNumber: request.OrderDatas[0].CustomerNumber, corpBillid: "CORP1", trackNumber: "TR1" }] }, null, 2);
+      return new Response(carrierRaw, { status: 200 });
     });
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     const first = await f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin");
     const second = await f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin");
     assert.equal(calls, 1);
+    assert.equal(first.carrierResponse, carrierRaw);
     assert.equal(first.shipmentId, second.shipmentId);
     const saved = JSON.parse(f.values.get(`${workspacePrefix()}:data`));
     assert.equal(saved.shipments[0].tracking, "TR1");
@@ -133,23 +136,41 @@ test("泰嘉超时后锁定该订单，防止用户重试造成双单", async ()
   }
 });
 
-test("泰嘉接口 HTTP 错误直接显示，敏感凭证隐藏且请求不会重复发送", async () => {
+test("泰嘉接口 HTTP 错误保留完整原始返回且请求不会重复发送", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
   try {
     let calls = 0;
+    const carrierRaw = '{\n  "message": "产品渠道未开通；Token=TOKEN"\n}';
     const f = fixture(async () => {
       calls++;
-      return new Response(JSON.stringify({ message: "产品渠道未开通；Token=TOKEN" }), { status: 400 });
+      return new Response(carrierRaw, { status: 400 });
     });
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), (error) => {
-      assert.match(error.message, /泰嘉接口 HTTP 400：产品渠道未开通/);
-      assert.doesNotMatch(error.message, /Token=TOKEN/);
+      assert.match(error.message, /泰嘉接口 HTTP 400/);
+      assert.equal(error.carrierResponse, carrierRaw);
       return true;
     });
     await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /勿重复提交/);
     assert.equal(calls, 1);
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("泰嘉业务错误保留完整原始返回", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 11).toString("base64");
+  try {
+    const carrierRaw = '{\n "statusCode":"error", "message":"渠道错误 <原文>"\n}';
+    const f = fixture(async () => new Response(carrierRaw, { status: 200 }));
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), (error) => {
+      assert.equal(error.carrierResponse, carrierRaw);
+      return true;
+    });
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;

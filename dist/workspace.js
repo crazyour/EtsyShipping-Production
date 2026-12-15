@@ -454,7 +454,7 @@ export class WorkspaceUI {
           if (this.store.cloud && openedRevision !== this.store.data.revision) throw new Error("共享数据已更新，请关闭表单并重新打开，核对后再保存。");
           const values = Object.fromEntries(new FormData(form));
           await onSubmit(values, form);
-          if (this.dialog.querySelector("form") === form) {
+          if (form.dataset.keepOpen !== "true" && this.dialog.querySelector("form") === form) {
             this.dialog.close();
             this.render();
           }
@@ -465,7 +465,8 @@ export class WorkspaceUI {
             return;
           }
           const out = form.querySelector("#workError");
-          out.textContent = err.message;
+          out.textContent = typeof err.carrierResponse === "string" && err.carrierResponse
+            ? err.carrierResponse : err.message;
           out.hidden = false;
           out.focus();
         } finally {
@@ -1199,7 +1200,7 @@ export class WorkspaceUI {
       ], { weight: 100, fee: 0, customsCategoryId: initialCustoms, vatTaxId: o.taxId || "" })}
       <section class="customs-profile-preview" id="customsCategoryPreview" aria-live="polite"></section>
       <label class="check-label"><input type="checkbox" required><span id="shipmentReviewText">已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则</span></label>`,
-      async (v) => {
+      async (v, form) => {
         const selected = enabledPresets.find((preset) => preset.id === v.preset);
         if (!selected || presetProviderName(selected) !== v.provider) throw new Error("请先选择物流公司，再选择该公司的物流产品。");
         const { provider, ...shipmentValues } = v;
@@ -1209,8 +1210,17 @@ export class WorkspaceUI {
           result = await this.request("/api/live-shipment", {
             method: "POST", body: JSON.stringify({ orderId: id, values: shipmentValues }),
           });
-          await this.store.refresh();
-          this.toast(`泰嘉正式订单已创建：${result.corpBillid}`);
+          const heading = document.createElement("h3");
+          heading.textContent = "泰嘉原始返回";
+          const output = document.createElement("pre");
+          output.className = "carrier-raw-response";
+          output.textContent = typeof result.carrierResponse === "string"
+            ? result.carrierResponse : "本次未再次请求泰嘉；该订单已创建。";
+          form.querySelector(".dialog-body").replaceChildren(heading, output);
+          form.dataset.keepOpen = "true";
+          form.querySelector('[type="submit"]').hidden = true;
+          try { await this.store.refresh(); this.render(); }
+          catch { this.toast("订单已提交，请稍后刷新列表核对。"); }
           return;
         }
         if (isJiehangProvider(provider)) throw new Error("杰航正式打单接口尚未接入，不能创建演练物流单。请先核对杰航 API 文档和账号权限。");
