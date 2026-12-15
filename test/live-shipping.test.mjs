@@ -35,6 +35,9 @@ function fixture(fetcher) {
 test("泰嘉请求包含已有收发件、渠道和申报资料，不拦截仓库国家或地址格式", () => {
   const f = fixture();
   const body = prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body;
+  assert.match(body, /^<\?xml[^>]+><CreateAndPreAlertOrderService>/);
+  assert.match(body, /<CreateAndPreAlertOrderRequestArray><CreateAndPreAlertOrderRequest>/);
+  assert.doesNotMatch(body, /<CreateOrderServiceRequestArray>/);
   assert.match(body, /<channelid>USEX6<\/channelid>/);
   assert.match(body, /<rectel>15551234567<\/rectel>/);
   assert.match(body, /<sendercountry>CN<\/sendercountry>/);
