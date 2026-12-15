@@ -6,7 +6,7 @@ import { workspacePrefix } from "../lib/shared-workspace.mjs";
 import { createLogisticsConfigService } from "../lib/logistics-config.mjs";
 import { createLiveShippingService } from "../lib/live-shipping.mjs";
 import { prepareTakesendOrder, parseTakesendCreated, parseTakesendDeleted, parseTakesendLabel, parseTakesendTracking,
-  takesendCustomerNumber } from "../lib/takesend-webcorder.mjs";
+  takesendCustomerNumber, takesendOrderReference } from "../lib/takesend-webcorder.mjs";
 
 function fixture(fetcher) {
   const base = sharedFixture();
@@ -80,6 +80,26 @@ test("泰嘉客户订单号去除 Etsy 的井号，其他不支持字符生成�
   assert.match(prepared.body, /<refernumb>ETSY-4257125066<\/refernumb>/);
   assert.equal(prepared.customerNumber, "ETSY-4257125066");
   assert.equal(f.data.orders[0].number, "ETSY-#4257125066");
+});
+
+test("撤销后重新下单和同号订单使用不同的泰嘉客户订单号", () => {
+  const f = fixture();
+  f.data.orders[0].number = "ETSY-#4257125066";
+  const original = prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).customerNumber;
+  assert.equal(original, "ETSY-4257125066");
+  f.data.shipments.push({ id: "SHP-CANCELLED", orderId: "ORD-LIVE", status: "已取消",
+    live: { provider: "takesend", corpBillid: "TS2612153024719", customerNumber: original } });
+  const retried = prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" });
+  assert.match(retried.customerNumber, /^ETSY-4257125066-[A-F0-9]{6}-R2$/);
+  assert.match(retried.body, new RegExp(`<refernumb>${retried.customerNumber}</refernumb>`));
+  assert.equal(takesendOrderReference(f.data, f.data.orders[0]), retried.customerNumber);
+  assert.notEqual(retried.customerNumber, original);
+  const duplicate = { ...f.data.orders[0], id: "ORD-OTHER" };
+  f.data.orders.push(duplicate);
+  const other = takesendOrderReference(f.data, duplicate);
+  assert.match(other, /^ETSY-4257125066-[A-F0-9]{6}$/);
+  assert.notEqual(other, retried.customerNumber);
+  assert.ok(other.length <= 50);
 });
 
 test("正式下单发送一次并回写真实单号", async () => {
