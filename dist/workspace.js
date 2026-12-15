@@ -432,6 +432,8 @@ export class WorkspaceUI {
     this.dialog.oncancel = null;
     if (this.dialog.open) {
       this.dialog.close();
+      this.modalCleanup?.();
+      this.modalCleanup = null;
       this.releaseImages(this.dialog);
       this.dialog.replaceChildren();
     }
@@ -1236,7 +1238,7 @@ export class WorkspaceUI {
           const printButton = document.createElement("button");
           printButton.type = "button";
           printButton.className = "action-button primary";
-          printButton.textContent = "单独打开泰嘉面单";
+          printButton.textContent = "单独查看／下载泰嘉面单";
           printButton.addEventListener("click", async () => {
             try { await this.action("print-official", result.shipmentId); }
             catch (error) {
@@ -1252,17 +1254,9 @@ export class WorkspaceUI {
           form.querySelector('[type="submit"]').hidden = true;
           try {
             const blob = await this.fetchOfficialLabel(result.shipmentId);
-            const url = URL.createObjectURL(blob);
-            if (!form.isConnected) URL.revokeObjectURL(url);
-            else {
-              const previousCleanup = this.modalCleanup;
-              this.modalCleanup = () => { URL.revokeObjectURL(url); previousCleanup?.(); };
-              const preview = document.createElement("iframe");
-              preview.className = "official-label-preview";
-              preview.title = "泰嘉官方面单";
-              preview.src = url;
-              note.textContent = "泰嘉面单已返回，可在下方预览或单独打开打印。";
-              printButton.after(preview);
+            if (form.isConnected) {
+              this.attachOfficialLabel(printButton, blob, result.shipmentId);
+              note.textContent = "泰嘉面单已返回，可在下方预览或下载。";
             }
           } catch (error) {
             note.textContent = "订单已创建，但面单暂未返回。可稍后点击按钮重试。";
@@ -1959,6 +1953,22 @@ export class WorkspaceUI {
     }
     return response.blob();
   }
+  attachOfficialLabel(after, blob, id) {
+    if (!after?.isConnected) return;
+    const url = URL.createObjectURL(blob);
+    const previousCleanup = this.modalCleanup;
+    this.modalCleanup = () => { URL.revokeObjectURL(url); previousCleanup?.(); };
+    const downloadLink = document.createElement("a");
+    downloadLink.className = "action-button official-label-download";
+    downloadLink.href = url;
+    downloadLink.download = `泰嘉面单-${id}.${blob.type === "image/png" ? "png" : "pdf"}`;
+    downloadLink.textContent = "下载泰嘉面单";
+    const preview = document.createElement("iframe");
+    preview.className = "official-label-preview";
+    preview.title = "泰嘉官方面单";
+    preview.src = url;
+    after.after(downloadLink, preview);
+  }
   async action(action, id, el) {
     if (action === "retry-cloud") return this.connect();
     if (!this.ready) throw new Error("共享订单尚未加载，请稍后重试。");
@@ -2159,15 +2169,11 @@ export class WorkspaceUI {
         this.printDocument(id);
         break;
       case "print-official": {
-        const tab = window.open("about:blank", "_blank");
-        if (!tab) throw new Error("浏览器阻止了面单窗口，请允许本站打开新窗口。");
-        tab.opener = null;
         try {
-          const url = URL.createObjectURL(await this.fetchOfficialLabel(id));
-          tab.location.href = url;
-          setTimeout(() => URL.revokeObjectURL(url), 120_000);
+          const blob = await this.fetchOfficialLabel(id);
+          this.dialogForm("泰嘉官方面单", '<p class="notice">面单已获取，可在下方预览或下载。</p>', null, "", true);
+          queueMicrotask(() => this.attachOfficialLabel(this.dialog.querySelector(".dialog-body > .notice"), blob, id));
         } catch (error) {
-          tab.close();
           if (typeof error.carrierResponse === "string") {
             this.dialogForm("泰嘉面单接口原始返回",
               `<pre class="carrier-raw-response">${esc(error.carrierResponse)}</pre>`,

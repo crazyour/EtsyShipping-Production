@@ -1239,6 +1239,12 @@ button.shipping-product-image:hover {
   border: 1px solid #cbd5e1;
   background: #fff;
 }
+.official-label-download {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 14px;
+  text-decoration: none;
+}
 dialog {
   padding: 0;
   border: 1px solid #cbd5e1;
