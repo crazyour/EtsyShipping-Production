@@ -135,11 +135,13 @@ const options = (list, value) =>
       return `<option value="${esc(v)}" ${String(value) === String(v) ? "selected" : ""}>${esc(t)}</option>`;
     })
     .join("");
+const presetProviderName = (preset) =>
+  preset.provider === "其他" ? preset.providerName || "其他" : preset.provider;
 function fields(definitions, values = {}) {
   return `<div class="form-grid">${definitions.map((f) => `<div class="form-field ${f.type === "textarea" ? "span-2" : ""}"><label for="field-${f.key}">${esc(f.label)}${f.required ? ' <span aria-hidden="true">*</span>' : ""}</label>${f.type === "select" ? `<select id="field-${f.key}" name="${f.key}" ${f.required ? "required" : ""}>${options(f.options, values[f.key])}</select>` : f.type === "textarea" ? `<textarea id="field-${f.key}" name="${f.key}" rows="3" ${f.required ? "required" : ""} maxlength="${f.maxLength ?? 4000}">${esc(values[f.key])}</textarea>` : `<input id="field-${f.key}" name="${f.key}" type="${f.type}" value="${esc(values[f.key])}" ${f.required ? "required" : ""} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.type === "number" ? 'step="any"' : ""} maxlength="500">`}</div>`).join("")}</div>`;
 }
 const logisticsDefaults = [
-  { id: "yuntu", name: "云途物流", loginUrl: "https://passport.yunexpress.cn/", docsUrl: "https://open.yunexpress.cn/openApi/doc?type=article&mid=1651108581694787586&pid=1651109970932158466&id=1651110265481351169", guide: "客户编号与 ApiSecret 由业务部门开通；后台如有“API寄件 / 接口密钥”入口，可在该入口申请。", fields: [["customerNumber", "客户编号", true, false], ["apiSecret", "ApiSecret", true, true], ["apiBaseUrl", "正式 API 根地址", false, false]] },
+  { id: "yuntu", name: "云途物流", loginUrl: "https://passport.yunexpress.cn/", docsUrl: "https://yunexpress-fileupload.oss-cn-shenzhen.aliyuncs.com/%E4%BA%91%E9%80%94%E7%89%A9%E6%B5%81API%E6%8E%A5%E5%8F%A3%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83OMS20230706.pdf", guide: "客户编号与 ApiSecret 由业务部门开通。传统 OMS API 地址为 http://oms.api.yunexpress.com；该接口使用明文 HTTP，真实调用前须通过安全代理或专线保护凭证。", fields: [["customerNumber", "客户编号", true, false], ["apiSecret", "ApiSecret", true, true], ["apiBaseUrl", "传统 OMS API 地址", false, false]] },
   { id: "yanwen", name: "燕文物流", loginUrl: "https://dispatch.yanwentech.com/", docsUrl: "https://opendocs.yw56.com.cn/webfile/6993833547773513728/", guide: "客户中心 → 账号管理 → 制单账号管理，查看客户号和 apiToken。", fields: [["customerId", "客户号（user_id）", true, false], ["apiToken", "apiToken", true, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
   { id: "fourpx", name: "递四方 4PX", loginUrl: "https://open.asia.4px.com/login", docsUrl: "https://open.asia.4px.com/apiInfo/merchant", guide: "FOP 开放平台 → 企业认证 → 接入管理 → 我的 APP → 新增；审核通过后取得 AppKey 和 AppSecret。", fields: [["appKey", "AppKey", true, false], ["appSecret", "AppSecret", true, true], ["accessToken", "Access Token（商户直连可留空）", false, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
   { id: "cainiao", name: "菜鸟国际快递", loginUrl: "https://gpn.cainiao.com/home", docsUrl: "https://gpn.cainiao.com/helpdetail?slug=kxgdowiavqfh1qst", guide: "确认企业账号后新建自研应用，取得 AppKey、签名 appSecret、资源 Code；账号 ID 在个人中心查看。", fields: [["appKey", "AppKey", true, false], ["appSecret", "签名 appSecret", true, true], ["resourceCode", "资源 Code", true, false], ["accountId", "菜鸟账号 ID", true, false], ["apiBaseUrl", "正式 API 地址", false, false]] },
@@ -1154,7 +1156,7 @@ export class WorkspaceUI {
             .filter((p) => p.enabled)
             .map(
               (p) =>
-                `<tr><td>${esc(p.name)}</td><td>${esc(p.provider)}</td><td>${esc(p.channel)}</td><td>${esc(p.countries)}</td><td>${esc(p.weightLimit)} g</td></tr>`,
+                `<tr><td>${esc(p.name)}</td><td>${esc(presetProviderName(p))}</td><td>${esc(p.channel)}</td><td>${esc(p.countries)}</td><td>${esc(p.weightLimit)} g</td></tr>`,
             ),
         ),
         btn("管理物流方案", "catalog", "presets"),
@@ -1502,7 +1504,7 @@ export class WorkspaceUI {
   }
   catalog(key) {
     const cfg = catalogs[key];
-    const fs = cfg.fields.slice(0, 5);
+    const fs = (key === "presets" ? cfg.fields.filter((field) => field.key !== "providerName") : cfg.fields).slice(0, 5);
     const rows = key === "craftCategories"
       ? this.data[key].filter((row) => !row.parentId).flatMap((parent) => [parent, ...this.data[key].filter((row) => row.parentId === parent.id)]).filter((row) => this.matches(row))
       : this.data[key].filter((row) => this.matches(row));
@@ -1513,6 +1515,8 @@ export class WorkspaceUI {
         return esc(this.data.craftCategories.find((parent) => parent.id === row.parentId)?.name || "一级分类");
       if (key === "inventory" && definition.key === "sku")
         return `<div class="inventory-sku-cell">${row.imageFileId ? `<img class="inventory-thumb" data-image-file="${esc(row.imageFileId)}" alt="${esc(row.sku)} 库存图片">` : '<span class="inventory-thumb inventory-thumb-empty">无图</span>'}<strong>${esc(row.sku)}</strong></div>`;
+      if (key === "presets" && definition.key === "provider")
+        return esc(presetProviderName(row));
       return esc(row[definition.key] ?? "—");
     };
     const inventory = key === "inventory";
@@ -1554,6 +1558,21 @@ export class WorkspaceUI {
       "保存",
       true,
     );
+    if (key === "presets") queueMicrotask(() => {
+      const form = this.dialog.querySelector("#workForm");
+      const provider = form?.querySelector("#field-provider");
+      const providerName = form?.querySelector("#field-providerName");
+      if (!provider || !providerName) return;
+      const toggleProviderName = () => {
+        const other = provider.value === "其他";
+        providerName.closest(".form-field").hidden = !other;
+        providerName.disabled = !other;
+        providerName.required = other;
+        if (!other) providerName.value = "";
+      };
+      provider.addEventListener("change", toggleProviderName);
+      toggleProviderName();
+    });
   }
   inventoryForm(id) {
     const row = this.data.inventory.find((item) => item.id === id);
@@ -1707,7 +1726,7 @@ export class WorkspaceUI {
       const directionClass = preset.labelOrientation === "横向" ? "is-landscape" : "";
       const templateName = this.data.templates.find((template) => template.id === preset.labelTemplate)?.name || preset.labelTemplate || "未使用";
       const state = !preset.productCode && preset.provider === "SF IECS" ? "代码待确认" : preset.enabled ? "已设置" : "渠道停用";
-      return `<article class="label-config-card"><header><div><h2>${esc(preset.name)}</h2><p>${esc(preset.provider)} · ${esc(preset.productCode || preset.channel)}</p></div>${tag(state)}</header><div class="label-config-body"><div class="label-paper-preview ${paperClass} ${directionClass}" aria-label="${esc(preset.paper)}${esc(preset.labelOrientation)}面单示意"><strong>${esc(preset.labelFormat)}</strong><span></span><span></span><b>${esc(preset.productCode || "待确认")}</b></div><dl><dt>面单来源</dt><dd>${esc(preset.labelSource)}</dd><dt>纸张 / 方向</dt><dd>${esc(preset.paper)} · ${esc(preset.labelOrientation)}</dd><dt>缩放 / 份数</dt><dd>${esc(preset.labelScaleMode)} · ${esc(preset.labelCopies)} 份</dd><dt>自定义模板</dt><dd>${esc(templateName)}</dd></dl></div><footer>${btn("设置面单格式", "label-settings-edit", preset.id, true)}</footer></article>`;
+      return `<article class="label-config-card"><header><div><h2>${esc(preset.name)}</h2><p>${esc(presetProviderName(preset))} · ${esc(preset.productCode || preset.channel)}</p></div>${tag(state)}</header><div class="label-config-body"><div class="label-paper-preview ${paperClass} ${directionClass}" aria-label="${esc(preset.paper)}${esc(preset.labelOrientation)}面单示意"><strong>${esc(preset.labelFormat)}</strong><span></span><span></span><b>${esc(preset.productCode || "待确认")}</b></div><dl><dt>面单来源</dt><dd>${esc(preset.labelSource)}</dd><dt>纸张 / 方向</dt><dd>${esc(preset.paper)} · ${esc(preset.labelOrientation)}</dd><dt>缩放 / 份数</dt><dd>${esc(preset.labelScaleMode)} · ${esc(preset.labelCopies)} 份</dd><dt>自定义模板</dt><dd>${esc(templateName)}</dd></dl></div><footer>${btn("设置面单格式", "label-settings-edit", preset.id, true)}</footer></article>`;
     }).join("");
     return this.heading("面单设置", btn("管理打印模板", "goto-catalog", "templates")) +
       '<p class="notice" role="status">每个物流渠道单独设置面单来源、文件格式、纸张、方向、缩放和打印份数。真实官方面单仍以物流商 API 返回内容为准，不对 PDF/PNG 重新排版。</p>' +

@@ -302,6 +302,24 @@ test("每个物流渠道可保存独立面单格式并拒绝无效设置", () =>
   assert.throws(() => store.saveCatalog("presets", { ...saved, labelCopies: "10" }, saved.id), /1–9/);
   assert.throws(() => store.saveCatalog("presets", { ...saved, labelSource: "自定义打印模板", labelTemplate: "" }, saved.id), /选择模板/);
 });
+test("其他物流商名称随物流方案保存并带入演练物流单", () => {
+  const store = new WorkspaceStore(memory());
+  const source = store.data.presets.find((row) => row.id === "P-01");
+  assert.throws(() => store.saveCatalog("presets", {
+    ...source, id: undefined, name: "泰嘉测试方案", provider: "其他", providerName: " ", channel: "TEST", productCode: "TG-01",
+  }), /填写物流商名称/);
+  store.saveCatalog("presets", {
+    ...source, id: undefined, name: "泰嘉测试方案", provider: "其他", providerName: " 泰嘉物流 ", channel: "TEST", productCode: "TG-01",
+  });
+  const preset = store.data.presets.find((row) => row.name === "泰嘉测试方案");
+  assert.equal(preset.providerName, "泰嘉物流");
+  const reloaded = new WorkspaceStore({ ...memory(), value: JSON.stringify(store.data) });
+  assert.equal(reloaded.data.presets.find((row) => row.id === preset.id).productCode, "TG-01");
+  const orderId = reloaded.saveOrder({ ...order, externalId: "CUSTOM-PROVIDER" });
+  reloaded.review(orderId, "BM-01");
+  reloaded.createShipment(orderId, shipmentValues(reloaded, { preset: preset.id }));
+  assert.equal(reloaded.data.shipments.find((row) => row.orderId === orderId).provider, "泰嘉物流");
+});
 test("admins create craft categories and orders keep a valid category", () => {
   const store = new WorkspaceStore(memory());
   store.saveCatalog("craftCategories", { name: "激光雕刻", notes: "木材与金属激光加工" });

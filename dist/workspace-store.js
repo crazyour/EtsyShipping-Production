@@ -219,6 +219,7 @@ export const catalogs = {
       field("provider", "物流商", "select", {
         options: ["YunExpress", "SF IECS", "Yanwen", "其他"],
       }),
+      field("providerName", "其他物流商名称"),
       field("account", "物流账号名称"),
       field("channel", "渠道代码", "text", { required: true }),
       field("productCode", "产品代码"),
@@ -1033,7 +1034,7 @@ export class WorkspaceStore {
       const shipment = {
         id: shipmentId,
         orderId,
-        provider: p.provider,
+        provider: p.provider === "其他" ? p.providerName : p.provider,
         channel: p.channel,
         presetId: p.id,
         labelSettings: {
@@ -1272,7 +1273,15 @@ export class WorkspaceStore {
         hsCode: String(values.hsCode || "").trim(),
       };
     if (key === "presets") {
-      values = { ...values, labelCopies: Number(values.labelCopies) };
+      values = {
+        ...values,
+        providerName: values.provider === "其他" ? String(values.providerName || "").trim() : "",
+        labelCopies: Number(values.labelCopies),
+      };
+      if (values.provider === "其他" && !values.providerName)
+        throw new Error("请选择“其他”时填写物流商名称。");
+      if (values.providerName.length > 100)
+        throw new Error("物流商名称不能超过 100 个字符。");
       if (!LABEL_SOURCES.includes(values.labelSource) || !LABEL_FORMATS.includes(values.labelFormat) ||
           !LABEL_PAPERS.includes(values.paper) || !LABEL_ORIENTATIONS.includes(values.labelOrientation) ||
           !LABEL_SCALE_MODES.includes(values.labelScaleMode) || !Number.isInteger(values.labelCopies) ||

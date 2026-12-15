@@ -54,6 +54,19 @@ test("更新时空字段保留原凭证，并拒绝未知字段和不安全地�
   } finally { f.restore(); }
 });
 
+test("云途传统 OMS 允许官方 HTTP 根地址但拒绝其他明文地址", async () => {
+  const f = fixture();
+  try {
+    const saved = await f.service.save("yuntu", {
+      customerNumber: "CUSTOMER", apiSecret: "SECRET", apiBaseUrl: "http://oms.api.yunexpress.com",
+    }, "admin");
+    assert.equal(saved.configured, true);
+    assert.equal(saved.fields.find((field) => field.key === "apiBaseUrl").configured, true);
+    await assert.rejects(() => f.service.save("yuntu", { apiBaseUrl: "http://example.com" }, "admin"), /云途传统 OMS 仅允许/);
+    await assert.rejects(() => f.service.save("yuntu", { apiBaseUrl: "http://oms.api.yunexpress.com.evil.example" }, "admin"), /云途传统 OMS 仅允许/);
+  } finally { f.restore(); }
+});
+
 test("泰嘉使用 PDF 指定的 clientid 和 authtoken，不冒充上海哲誉凭证", async () => {
   const f = fixture();
   try {
