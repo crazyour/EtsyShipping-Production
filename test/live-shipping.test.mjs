@@ -5,7 +5,7 @@ import { emptyWorkspace } from "../dist/workspace-sharing.js";
 import { workspacePrefix } from "../lib/shared-workspace.mjs";
 import { createLogisticsConfigService } from "../lib/logistics-config.mjs";
 import { createLiveShippingService } from "../lib/live-shipping.mjs";
-import { prepareTakesendOrder, parseTakesendCreated, parseTakesendLabel, parseTakesendTracking,
+import { prepareTakesendOrder, parseTakesendCreated, parseTakesendDeleted, parseTakesendLabel, parseTakesendTracking,
   takesendCustomerNumber } from "../lib/takesend-webcorder.mjs";
 
 function fixture(fetcher) {
@@ -278,6 +278,73 @@ test("泰嘉追踪号稍后生成时可安全刷新并回写", async () => {
     const result = await f.service.refreshTracking("SHP-LIVE", "admin");
     assert.equal(result.tracking, "TRACK-LATER");
     assert.equal(JSON.parse(f.values.get(`${workspacePrefix()}:data`)).shipments[0].tracking, "TRACK-LATER");
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("泰嘉明确删除公司单号后才退回订单并恢复库存", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 12).toString("base64");
+  try {
+    const raw = "<DelectOrderBillid><Ack>true</Ack><DelectTrue><corpBillid>CORP1</corpBillid></DelectTrue><DelectFalse></DelectFalse></DelectOrderBillid>";
+    let calls = 0;
+    const f = fixture(async (url, options) => {
+      calls++;
+      assert.equal(url, "http://k5.takesend.com:8180/WebCOrder?action=delectCorpBillid");
+      const xml = new URLSearchParams(options.body).get("xml");
+      assert.match(xml, /<DelectOrderBillid>/);
+      assert.match(xml, /<CorpBillidArray><corpbillid>CORP1<\/corpbillid><\/CorpBillidArray>/);
+      return new Response(raw, { status: 200 });
+    });
+    f.data.orders[0].status = "仓库处理中";
+    f.data.orders[0].proxyPrintShipmentId = "SHP-LIVE";
+    f.data.orders[0].proxyPrintStatus = "有货";
+    f.data.orders[0].proxyPrintType = "库存货";
+    f.data.orders[0].inventoryReservation = { shipmentId: "SHP-LIVE", items: [{ sku: "BM-01", quantity: 1 }] };
+    f.data.inventory.find((row) => row.sku === "BM-01").quantity = 3;
+    f.data.shipments.push({ id: "SHP-LIVE", orderId: "ORD-LIVE", status: "待交运", events: [], weight: 100, fee: 0,
+      warehouse: "上海仓", live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.data.tasks.push({ id: "TASK-LIVE", orderId: "ORD-LIVE", shipmentId: "SHP-LIVE", status: "待领取", weight: 0 });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    assert.deepEqual(parseTakesendDeleted(raw, "CORP1"), { corpBillid: "CORP1" });
+    const result = await f.service.cancel("SHP-LIVE", "admin");
+    assert.equal(result.orderId, "ORD-LIVE");
+    assert.equal(result.carrierResponse, raw);
+    assert.equal(calls, 1);
+    const saved = JSON.parse(f.values.get(`${workspacePrefix()}:data`));
+    assert.equal(saved.orders[0].status, "待选物流");
+    assert.equal(saved.orders[0].inventoryReservation, undefined);
+    assert.equal(saved.orders[0].proxyPrintStatus, undefined);
+    assert.equal(saved.inventory.find((row) => row.sku === "BM-01").quantity, 4);
+    assert.equal(saved.shipments.find((row) => row.id === "SHP-LIVE").status, "已取消");
+    assert.equal(saved.tasks.find((row) => row.id === "TASK-LIVE").status, "已取消");
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("泰嘉未确认删除时不退回真实订单", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 13).toString("base64");
+  try {
+    const raw = "<DelectOrderBillid><Ack>true</Ack><DelectTrue></DelectTrue><DelectFalse><corpBillid>CORP1</corpBillid><errorMsg>状态不是已预报</errorMsg></DelectFalse></DelectOrderBillid>";
+    const f = fixture(async () => new Response(raw, { status: 200 }));
+    f.data.orders[0].status = "仓库处理中";
+    f.data.shipments.push({ id: "SHP-LIVE", orderId: "ORD-LIVE", status: "待交运", events: [], weight: 100, fee: 0,
+      live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    await assert.rejects(f.service.cancel("SHP-LIVE", "admin"), (error) => {
+      assert.equal(error.carrierResponse, raw);
+      return true;
+    });
+    const saved = JSON.parse(f.values.get(`${workspacePrefix()}:data`));
+    assert.equal(saved.orders[0].status, "仓库处理中");
+    assert.equal(saved.shipments.find((row) => row.id === "SHP-LIVE").status, "待交运");
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;

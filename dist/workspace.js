@@ -970,7 +970,7 @@ export class WorkspaceUI {
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
       ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品及数量</label>' : ""}
-      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking || shipment.live?.corpBillid || "待生成追踪号")}（${shipment.live ? "正式物流单" : "演练物流单"}）` : "尚未选择物流与发货仓库"}</p>${shipment?.live ? btn("获取并打开泰嘉面单", "print-official", shipment.id) : ""}</section>
+      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking || shipment.live?.corpBillid || "待生成追踪号")}（${shipment.live ? "正式物流单" : "演练物流单"}）` : "尚未选择物流与发货仓库"}</p>${shipment?.live ? btn("获取并打开泰嘉面单", "print-official", shipment.id) + btn("撤销泰嘉并退回待选择物流", "cancel-live-shipment", shipment.id) : ""}</section>
       <section class="order-detail-section"><h3>礼品留言</h3><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p></section>
       <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? "<p>礼品订单</p>" : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
       <details class="order-extra"><summary>处理记录</summary>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}</details>`,
@@ -1162,6 +1162,7 @@ export class WorkspaceUI {
           "<tr><td>" + esc(order.number) + "</td><td>" + esc(shipment.live.corpBillid) +
           "</td><td>" + tag(order.status) + "</td><td><div class=\"row-actions\">" +
           btn("查看订单", "order", order.id) + btn("打开官方面单", "print-official", shipment.id) +
+          btn("撤销泰嘉并退回", "cancel-live-shipment", shipment.id) +
           "</div></td></tr>"))
         : empty("暂无已提交泰嘉的订单", "成功提交后可在这里查看订单与面单。")) +
       this.panel(
@@ -1570,7 +1571,7 @@ export class WorkspaceUI {
     if (!s) return;
     this.dialogForm(
       "物流详情 · " + s.tracking,
-      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd>${s.live ? `<dt>泰嘉公司单号</dt><dd>${esc(s.live.corpBillid)}</dd><dt>追踪号</dt><dd>${esc(s.tracking || "泰嘉尚未生成")}</dd>` : ""}</dl>${s.live?.customerNumber ? `<p class="muted">泰嘉客户订单号：${esc(s.live.customerNumber)}</p>` : ""}${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${s.live ? `${btn("从泰嘉刷新追踪号", "refresh-live-tracking", id)}${btn("打开官方面单", "print-official", id)}` : btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">${s.live ? "本单已向泰嘉正式提交。追踪号尚未生成时，请勿填写到 Etsy；取消须先在泰嘉后台处理。" : "本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。"}</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
+      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd>${s.live ? `<dt>泰嘉公司单号</dt><dd>${esc(s.live.corpBillid)}</dd><dt>追踪号</dt><dd>${esc(s.tracking || "泰嘉尚未生成")}</dd>` : ""}</dl>${s.live?.customerNumber ? `<p class="muted">泰嘉客户订单号：${esc(s.live.customerNumber)}</p>` : ""}${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${s.live ? `${btn("从泰嘉刷新追踪号", "refresh-live-tracking", id)}${btn("打开官方面单", "print-official", id)}${btn("撤销泰嘉并退回待选择物流", "cancel-live-shipment", id)}` : btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">${s.live ? "本单已向泰嘉正式提交。追踪号尚未生成时，请勿填写到 Etsy；如需撤销，请使用本页按钮先请求泰嘉删除，再退回待选择物流。" : "本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。"}</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
       null,
       "",
       true,
@@ -2222,6 +2223,27 @@ export class WorkspaceUI {
         await this.store.refresh();
         this.toast(`泰嘉追踪号已更新：${result.tracking}`);
         this.shipment(id);
+        break;
+      }
+      case "cancel-live-shipment": {
+        try {
+          const result = await this.request("/api/live-shipment", {
+            method: "POST", body: JSON.stringify({ action: "cancelLive", shipmentId: id }),
+          });
+          await this.store.refresh();
+          this.navigate("shipping");
+          this.selection = result.orderId;
+          this.render();
+          this.toast("泰嘉已删除订单，已退回订单摘要与发货准备。");
+        } catch (error) {
+          if (typeof error.carrierResponse === "string") {
+            this.dialogForm("泰嘉撤单接口原始返回",
+              `<pre class="carrier-raw-response">${esc(error.carrierResponse)}</pre>`,
+              null, "", true);
+            break;
+          }
+          throw error;
+        }
         break;
       }
       case "cancel-shipment":

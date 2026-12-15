@@ -74,6 +74,7 @@ test("已向泰嘉下单的订单仍列在物流选择页的已提交列表中",
   assert.match(html, /TS2612153024719/);
   assert.match(html, /data-action="order" data-id="ORDER-1"/);
   assert.match(html, /data-action="print-official" data-id="SHP-1"/);
+  assert.match(html, /data-action="cancel-live-shipment" data-id="SHP-1"/);
   assert.doesNotMatch(html, /data-action="shipping-draft"/);
 });
 

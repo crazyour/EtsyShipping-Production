@@ -1299,6 +1299,25 @@ export class WorkspaceStore {
       reason,
     );
   }
+  cancelLiveShipment(id, corpBillid, reason) {
+    return this.commit("撤销泰嘉正式物流单", id, (d) => {
+      const s = d.shipments.find((row) => row.id === id && row.live?.provider === "takesend");
+      if (!s || s.status === "已取消" || s.live.corpBillid !== corpBillid)
+        throw new Error("泰嘉物流单已变化，请刷新后核对。");
+      if (d.tasks.some((task) => task.shipmentId === id && task.status === "已交运"))
+        throw new Error("仓库任务已交运，不能直接退回待选择物流。");
+      const order = d.orders.find((row) => row.id === s.orderId && !row.archived);
+      if (!order || order.status !== "仓库处理中")
+        throw new Error("订单状态已变化，请刷新后核对。");
+      s.status = "已取消";
+      s.events.unshift({ at: now(), text: `泰嘉已删除公司单号 ${corpBillid}：${reason}`, location: s.warehouse });
+      d.tasks.filter((task) => task.shipmentId === id).forEach((task) => { task.status = "已取消"; });
+      this.restoreInventoryReservation(d, order, id);
+      order.status = "待选物流";
+      order.updatedAt = now();
+      return { orderId: order.id, corpBillid };
+    }, reason);
+  }
   advanceTask(id, values = {}) {
     this.commit("推进仓库任务", id, (d) => {
       const t = d.tasks.find((t) => t.id === id);

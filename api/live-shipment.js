@@ -33,7 +33,9 @@ export default async function handler(request, response) {
     if (!body || Buffer.byteLength(JSON.stringify(body)) > 16_384) throw fail(413, "正式打单请求过大。");
     const result = body.action === "refreshTracking"
       ? await service.refreshTracking(body.shipmentId, actor)
-      : await service.create(body, actor);
+      : body.action === "cancelLive"
+        ? await service.cancel(body.shipmentId, actor)
+        : await service.create(body, actor);
     response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" });
     response.end(JSON.stringify(result));
   } catch (error) {
