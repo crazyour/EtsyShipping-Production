@@ -52,9 +52,7 @@ test("只有泰嘉明确成功并返回公司单号才确认正式下单", () =>
 
 test("正式下单只发送一次，回写真实单号并保留幂等结果", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
-  const oldLive = process.env.TAKESEND_LIVE_ENABLED;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
-  process.env.TAKESEND_LIVE_ENABLED = "1";
   try {
     let calls = 0;
     const f = fixture(async (url, options) => {
@@ -78,8 +76,6 @@ test("正式下单只发送一次，回写真实单号并保留幂等结果", as
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
-    if (oldLive === undefined) delete process.env.TAKESEND_LIVE_ENABLED;
-    else process.env.TAKESEND_LIVE_ENABLED = oldLive;
   }
 });
 
@@ -103,14 +99,26 @@ test("泰嘉超时后锁定该订单，防止用户重试造成双单", async ()
   }
 });
 
-test("泰嘉电商小包接口未确认前，服务端拒绝正式下单", async () => {
-  const old = process.env.TAKESEND_LIVE_ENABLED;
-  delete process.env.TAKESEND_LIVE_ENABLED;
+test("泰嘉接口 HTTP 错误直接显示，敏感凭证隐藏且请求不会重复发送", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
   try {
-    const f = fixture(async () => { throw new Error("不应请求泰嘉"); });
-    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /正式下单已暂停/);
+    let calls = 0;
+    const f = fixture(async () => {
+      calls++;
+      return new Response(JSON.stringify({ message: "产品渠道未开通；Token=TOKEN" }), { status: 400 });
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), (error) => {
+      assert.match(error.message, /泰嘉接口 HTTP 400：产品渠道未开通/);
+      assert.doesNotMatch(error.message, /Token=TOKEN/);
+      return true;
+    });
+    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /勿重复提交/);
+    assert.equal(calls, 1);
   } finally {
-    if (old !== undefined) process.env.TAKESEND_LIVE_ENABLED = old;
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
   }
 });
 
