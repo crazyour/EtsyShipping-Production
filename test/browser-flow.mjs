@@ -173,6 +173,12 @@ try {
   await action("select", orderId);
   const inventoryBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).inventory.find((row) => row.sku === "BM-01").quantity);
   await action("shipping-draft", orderId);
+  assert.equal(await page.locator("#field-preset").isDisabled(), true);
+  await page.locator("#field-provider").selectOption("YunExpress");
+  assert.equal(await page.locator("#field-preset").isDisabled(), false);
+  assert.match((await page.locator("#field-preset option").allTextContents()).join(" "), /云途标准专线/);
+  assert.doesNotMatch((await page.locator("#field-preset option").allTextContents()).join(" "), /国际电商专递/);
+  await page.locator("#field-preset").selectOption("P-01");
   assert.equal(await page.locator("#field-weight").inputValue(), "100");
   assert.match(await page.locator("#workDialog").innerText(), /Engrave: Browser Buyer/);
   await page.locator("#field-customsCategoryId").selectOption({ label: "金属装饰品 · 9999990000" });

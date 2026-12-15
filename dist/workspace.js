@@ -1176,16 +1176,19 @@ export class WorkspaceUI {
   }
   shippingDraft(id) {
     const o = this.data.orders.find((o) => o.id === id);
+    const enabledPresets = this.data.presets.filter((preset) => preset.enabled);
+    const providers = [...new Set(enabledPresets.map(presetProviderName))].sort((a, b) => a.localeCompare(b, "zh-CN"));
     const customsCategories = this.data.customsCategories.filter((category) => category.enabled);
     const customsOptions = [["", "请选择报关品类"], ...customsCategories.map((category) => [category.id, `${category.name} · ${category.hsCode}`])];
     const initialCustoms = customsCategories.length === 1 ? customsCategories[0].id : "";
     this.dialogForm(
       "发货草稿 · " + o.number,
-      `<p class="notice">确认后会核对每件商品的 SKU 库存。SKU 已录入库存系统但数量不足时仍归为“库存货 / 缺货”，且暂不扣库存；补充库存并刷新后才自动扣减并转入“有货”。</p>
+      `<p class="notice">当前创建的是演练物流单，不会向物流商下单或取得官方面单。确认后会核对每件商品的 SKU 库存；库存不足时暂不扣减。</p>
       <section class="shipping-review-section" aria-labelledby="shippingProductReview"><h3 id="shippingProductReview">商品、规格与定制内容（打单前核对）</h3>${this.shippingProducts(o)}</section>
       ${!customsCategories.length ? '<p class="notice" role="alert">还没有可用的报关品类。请先到“业务设置 → 报关品类”维护海关编码和欧盟代码。</p>' : ""}
       ${fields([
-        field("preset", "物流方案", "select", { options: this.data.presets.filter((p) => p.enabled).map((p) => [p.id, p.name]), required: true }),
+        field("provider", "物流公司", "select", { options: [["", "请选择物流公司"], ...providers], required: true }),
+        field("preset", "物流产品 / 方案", "select", { options: [["", "请先选择物流公司"]], required: true }),
         field("warehouse", "发货仓库", "select", { options: this.data.warehouses.filter((w) => w.enabled).map((w) => w.name), required: true }),
         field("weight", "包裹重量(g)", "number", { min: 1, required: true }),
         field("fee", "演练运费(CNY)", "number", { min: 0 }),
@@ -1195,7 +1198,10 @@ export class WorkspaceUI {
       <section class="customs-profile-preview" id="customsCategoryPreview" aria-live="polite"></section>
       <label class="check-label"><input type="checkbox" required>已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则</label>`,
       async (v) => {
-        const result = await this.store.createShipment(id, v);
+        const selected = enabledPresets.find((preset) => preset.id === v.preset);
+        if (!selected || presetProviderName(selected) !== v.provider) throw new Error("请先选择物流公司，再选择该公司的物流产品。");
+        const { provider, ...shipmentValues } = v;
+        const result = await this.store.createShipment(id, shipmentValues);
         this.toast(result.stockStatus === "有货"
           ? `已加入代打单（有货），并扣减 ${result.deductions.reduce((sum, item) => sum + item.quantity, 0)} 件库存`
           : "已加入代打单（缺货），库存未扣减");
@@ -1205,9 +1211,19 @@ export class WorkspaceUI {
     );
     queueMicrotask(() => {
       const form = this.dialog.querySelector("#workForm");
+      const provider = form?.querySelector("#field-provider");
+      const preset = form?.querySelector("#field-preset");
       const select = form?.querySelector("#field-customsCategoryId");
       const preview = form?.querySelector("#customsCategoryPreview");
-      if (!select || !preview) return;
+      if (!provider || !preset || !select || !preview) return;
+      const renderPresets = () => {
+        const matching = enabledPresets.filter((item) => presetProviderName(item) === provider.value);
+        preset.disabled = !provider.value;
+        preset.innerHTML = options([
+          ["", provider.value ? "请选择物流产品 / 方案" : "请先选择物流公司"],
+          ...matching.map((item) => [item.id, `${item.name} · ${item.productCode || item.channel}`]),
+        ], "");
+      };
       const renderCustoms = () => {
         const selected = customsCategories.find((category) => category.id === select.value);
         preview.innerHTML = selected
@@ -1215,6 +1231,8 @@ export class WorkspaceUI {
           : '<p class="muted">选择报关品类后，这里会显示海关编码、材质、用途和欧盟代码。</p>';
       };
       select.addEventListener("change", renderCustoms);
+      provider.addEventListener("change", renderPresets);
+      renderPresets();
       renderCustoms();
       this.hydrateImages(form);
     });
