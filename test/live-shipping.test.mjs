@@ -239,6 +239,29 @@ test("官方面单经服务端下载，且只能取泰嘉可信域名的 PDF", a
   }
 });
 
+test("泰嘉未给面单地址时保留取面单接口原始返回", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+  try {
+    const raw = "<printlabel><Ack>false</Ack><Error>订单尚未确认</Error></printlabel>";
+    const f = fixture(async (url) => {
+      assert.match(String(url), /action=getOrderPrintLabel$/);
+      return new Response(raw, { status: 200 });
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    f.data.shipments.push({ id: "SHP-LIVE", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,
+      live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    await assert.rejects(f.service.label("SHP-LIVE"), (error) => {
+      assert.equal(error.carrierResponse, raw);
+      return true;
+    });
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
 test("泰嘉追踪号稍后生成时可安全刷新并回写", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 10).toString("base64");
