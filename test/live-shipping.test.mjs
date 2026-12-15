@@ -40,6 +40,8 @@ test("泰嘉请求包含真实收发件、渠道和申报资料，并拒绝演�
   assert.equal(body.OrderDatas[0].Sender.Country, "CN");
   assert.equal(body.OrderDatas[0].OrderItems[0].Price, "12.00");
   assert.equal(body.OrderDatas[0].TotalWeight, "0.100");
+  f.data.warehouses[1].country = "中国";
+  assert.equal(prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body.OrderDatas[0].Sender.Country, "中国");
   f.data.warehouses[1].address = "演练地址";
   assert.throws(() => prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }), /仓库发件地址/);
 });
