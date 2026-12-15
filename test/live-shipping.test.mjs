@@ -5,7 +5,7 @@ import { emptyWorkspace } from "../dist/workspace-sharing.js";
 import { workspacePrefix } from "../lib/shared-workspace.mjs";
 import { createLogisticsConfigService } from "../lib/logistics-config.mjs";
 import { createLiveShippingService } from "../lib/live-shipping.mjs";
-import { prepareTakesendOrder, parseTakesendCreated } from "../lib/takesend-k5.mjs";
+import { prepareTakesendOrder, parseTakesendCreated, parseTakesendLabel, parseTakesendTracking } from "../lib/takesend-webcorder.mjs";
 
 function fixture(fetcher) {
   const base = sharedFixture();
@@ -35,21 +35,32 @@ function fixture(fetcher) {
 test("泰嘉请求包含已有收发件、渠道和申报资料，不拦截仓库国家或地址格式", () => {
   const f = fixture();
   const body = prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body;
-  assert.equal(body.OrderDatas[0].ChannelCode, "USEX6");
-  assert.equal(body.OrderDatas[0].Recipient.Tel, "15551234567");
-  assert.equal(body.OrderDatas[0].Sender.Country, "CN");
-  assert.equal(body.OrderDatas[0].OrderItems[0].Price, "12.00");
-  assert.equal(body.OrderDatas[0].TotalWeight, "0.100");
+  assert.match(body, /<channelid>USEX6<\/channelid>/);
+  assert.match(body, /<rectel>15551234567<\/rectel>/);
+  assert.match(body, /<sendercountry>CN<\/sendercountry>/);
+  assert.match(body, /<itemsbprice>12\.00<\/itemsbprice>/);
+  assert.match(body, /<weight>0\.100<\/weight>/);
   f.data.warehouses[1].country = "中国";
-  assert.equal(prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body.OrderDatas[0].Sender.Country, "中国");
+  assert.match(prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body, /<sendercountry>中国<\/sendercountry>/);
   f.data.warehouses[1].address = "演练地址";
-  assert.equal(prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body.OrderDatas[0].Sender.Addres, "演练地址");
+  assert.match(prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body, /<senderaddr>演练地址<\/senderaddr>/);
 });
 
 test("只有泰嘉明确成功并返回公司单号才确认正式下单", () => {
-  assert.deepEqual(parseTakesendCreated({ statusCode: "success", returnDatas: [{ statusCode: "success", customerNumber: "A", corpBillid: "CORP1", trackNumber: "TR1" }] }, "A"),
+  assert.deepEqual(parseTakesendCreated("<CreateOrderService><CreateOrderServiceResponseArray><CreateOrderServiceResponse><Ack>执行成功</Ack><OrderItem><billid>TR1</billid><corpbillid>CORP1</corpbillid></OrderItem></CreateOrderServiceResponse></CreateOrderServiceResponseArray></CreateOrderService>", "A"),
     { corpBillid: "CORP1", tracking: "TR1", customerNumber: "A" });
-  assert.throws(() => parseTakesendCreated({ statusCode: "success", returnDatas: [] }, "A"), /无法确认/);
+  assert.throws(() => parseTakesendCreated("<CreateOrderService><Ack>执行失败</Ack><Error>渠道错误</Error></CreateOrderService>", "A"), /未确认/);
+  assert.throws(() => parseTakesendCreated('{"statusCode":"success","returnDatas":[]}', "A"), /未确认/);
+});
+
+test("泰嘉 XML 转义用户输入，按文档解析面单与追踪号", () => {
+  const f = fixture();
+  f.data.orders[0].recipient = "A & B <Buyer>";
+  const body = prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body;
+  assert.match(body, /<recname>A &amp; B &lt;Buyer&gt;<\/recname>/);
+  assert.deepEqual(parseTakesendLabel("<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/A&amp;B.pdf</printurl></printlabel>"),
+    { url: "http://k5.takesend.com:8180/printPdf/A&B.pdf", missing: "" });
+  assert.equal(parseTakesendTracking("<GetOrderBillid><Ack>true</Ack><ReBillidArr><corpbillid>OTHER</corpbillid><billid>X</billid></ReBillidArr><ReBillidArr><corpbillid>CORP1</corpbillid><billid>TRACK</billid></ReBillidArr></GetOrderBillid>", "CORP1"), "TRACK");
 });
 
 test("正式下单发送一次并回写真实单号", async () => {
@@ -60,11 +71,14 @@ test("正式下单发送一次并回写真实单号", async () => {
     let carrierRaw;
     const f = fixture(async (url, options) => {
       calls++;
-      assert.equal(url, "http://k5.takesend.com:8180/PostInterfaceService?method=createOrder");
-      const request = JSON.parse(options.body);
-      assert.equal(request.Verify.Clientid, "CID");
-      carrierRaw = JSON.stringify({ statusCode: "success", returnDatas: [{ statusCode: "success",
-        customerNumber: request.OrderDatas[0].CustomerNumber, corpBillid: "CORP1", trackNumber: "TR1" }] }, null, 2);
+      assert.equal(url, "http://k5.takesend.com:8180/WebCOrder?action=addDJCCorder");
+      assert.match(options.headers["Content-Type"], /^application\/x-www-form-urlencoded/);
+      const request = new URLSearchParams(options.body).get("xml");
+      assert.match(request, /<clientid>CID<\/clientid>/);
+      assert.match(request, /<authtoken>TOKEN<\/authtoken>/);
+      assert.match(request, /<refernumb>ZY-LIVE-1<\/refernumb>/);
+      assert.match(request, /<channelid>USEX6<\/channelid>/);
+      carrierRaw = "<CreateOrderService><CreateOrderServiceResponseArray><CreateOrderServiceResponse><Ack>执行成功</Ack><OrderItem><billid>TR1</billid><corpbillid>CORP1</corpbillid></OrderItem></CreateOrderServiceResponse></CreateOrderServiceResponseArray></CreateOrderService>";
       return new Response(carrierRaw, { status: 200 });
     });
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
@@ -89,13 +103,12 @@ test("缺少 SKU、报关品类和仓库资料时仍请求泰嘉并记录其成�
     let calls = 0;
     const f = fixture(async (_url, options) => {
       calls++;
-      const request = JSON.parse(options.body);
-      assert.equal(request.OrderDatas[0].OrderItems[0].Sku, "");
-      assert.equal(request.OrderDatas[0].OrderItems[0].Price, "");
-      assert.equal(request.OrderDatas[0].Sender.Name, "");
-      assert.equal(request.OrderDatas[0].TotalWeight, "");
-      return new Response(JSON.stringify({ statusCode: "success", returnDatas: [{ statusCode: "success",
-        customerNumber: request.OrderDatas[0].CustomerNumber, corpBillid: "CORP-NO-SKU", trackNumber: "" }] }), { status: 200 });
+      const request = new URLSearchParams(options.body).get("xml");
+      assert.doesNotMatch(request, /<itemsku>/);
+      assert.match(request, /<itemsbprice><\/itemsbprice>/);
+      assert.doesNotMatch(request, /<sendername>/);
+      assert.doesNotMatch(request, /<weight>/);
+      return new Response("<CreateOrderService><CreateOrderServiceResponseArray><CreateOrderServiceResponse><Ack>执行成功</Ack><OrderItem><corpbillid>CORP-NO-SKU</corpbillid></OrderItem></CreateOrderServiceResponse></CreateOrderServiceResponseArray></CreateOrderService>", { status: 200 });
     });
     f.data.orders[0].items = [{ title: "未建档商品", sku: "", quantity: 1 }];
     f.data.orders[0].sku = "";
@@ -136,7 +149,7 @@ test("泰嘉接口 HTTP 错误保留完整原始返回且再次点击重新请�
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
   try {
     let calls = 0;
-    const carrierRaw = '{\n  "message": "产品渠道未开通；Token=TOKEN"\n}';
+    const carrierRaw = '<Error>产品渠道未开通</Error>';
     const f = fixture(async () => {
       calls++;
       return new Response(carrierRaw, { status: 400 });
@@ -162,7 +175,7 @@ test("泰嘉业务错误保留完整原始返回", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 11).toString("base64");
   try {
-    const carrierRaw = '{\n "statusCode":"error", "message":"渠道错误 <原文>"\n}';
+    const carrierRaw = '<CreateOrderService><CreateOrderServiceResponseArray><CreateOrderServiceResponse><Ack>执行失败</Ack><Error>渠道错误</Error></CreateOrderServiceResponse></CreateOrderServiceResponseArray></CreateOrderService>';
     const f = fixture(async () => new Response(carrierRaw, { status: 200 }));
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), (error) => {
@@ -182,21 +195,24 @@ test("官方面单经服务端下载，且只能取泰嘉可信域名的 PDF", a
     const requests = [];
     const f = fixture(async (url, options) => {
       requests.push(String(url));
-      if (String(url).includes("method=printOrderLabel")) {
-        assert.equal(JSON.parse(options.body).CorpBillidDatas[0].CorpBillid, "CORP1");
-        return new Response(JSON.stringify({ statusCode: "success", url: "http://k5.takesend.com:8180/labels/CORP1.pdf" }), { status: 200 });
+      if (String(url).includes("action=getOrderPrintLabel")) {
+        const xml = new URLSearchParams(options.body).get("xml");
+        assert.match(xml, /<corpbillid>CORP1<\/corpbillid>/);
+        assert.match(xml, /<paper>100-150<\/paper>/);
+        assert.match(xml, /<content>1<\/content>/);
+        return new Response("<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/CORP1.pdf</printurl></printlabel>", { status: 200 });
       }
       return new Response("%PDF-1.4\nfixture", { status: 200 });
     });
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     f.data.shipments.push({ id: "SHP-LIVE", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,
-      live: { provider: "takesend", corpBillid: "CORP1" } });
+      labelSettings: { paper: "100×150mm" }, live: { provider: "takesend", corpBillid: "CORP1" } });
     f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
     const label = await f.service.label("SHP-LIVE");
     assert.equal(label.type, "application/pdf");
     assert.deepEqual(requests, [
-      "http://k5.takesend.com:8180/PostInterfaceService?method=printOrderLabel",
-      "http://k5.takesend.com:8180/labels/CORP1.pdf",
+      "http://k5.takesend.com:8180/WebCOrder?action=getOrderPrintLabel",
+      "http://k5.takesend.com:8180/printPdf/CORP1.pdf",
     ]);
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
@@ -209,11 +225,9 @@ test("泰嘉追踪号稍后生成时可安全刷新并回写", async () => {
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 10).toString("base64");
   try {
     const f = fixture(async (url, options) => {
-      assert.match(String(url), /method=searchOrderTracknumber$/);
-      assert.equal(JSON.parse(options.body).CorpBillidDatas[0].CorpBillid, "CORP1");
-      return new Response(JSON.stringify({ statusCode: "success", returnDatas: [{
-        statusCode: "success", corpBillid: "CORP1", trackNumber: "TRACK-LATER",
-      }] }), { status: 200 });
+      assert.match(String(url), /action=getBillidByCorpBillid$/);
+      assert.match(new URLSearchParams(options.body).get("xml"), /<GetBillidArray><corpbillid>CORP1<\/corpbillid><\/GetBillidArray>/);
+      return new Response("<GetOrderBillid><Ack>true</Ack><ReBillidArr><corpbillid>CORP1</corpbillid><billid>TRACK-LATER</billid></ReBillidArr></GetOrderBillid>", { status: 200 });
     });
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     f.data.shipments.push({ id: "SHP-LIVE", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,

@@ -52,6 +52,7 @@ test("更新时空字段保留原凭证，并拒绝未知字段和不安全地�
     await assert.rejects(() => f.service.save("takesend", { clientId: "C1", authToken: "K1", apiBaseUrl: "http:\/\/example.com" }, "admin"), /必须使用 HTTPS/);
     const takesend = await f.service.save("takesend", { clientId: "C1", authToken: "K1", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     assert.equal(takesend.configured, true);
+    assert.equal((await f.service.save("takesend", { apiBaseUrl: "http://k5.takesend.com:8180/WebCOrder" }, "admin")).configured, true);
     await assert.rejects(() => f.service.save("takesend", { apiBaseUrl: "http://k5.takesend.com.evil.example:8180" }, "admin"), /必须使用 HTTPS/);
     await assert.rejects(() => f.service.save("unknown", {}, "admin"), /不支持的物流商/);
   } finally { f.restore(); }
