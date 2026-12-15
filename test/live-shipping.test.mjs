@@ -259,6 +259,35 @@ test("官方面单经服务端下载，且只能取泰嘉可信域名的 PDF", a
   }
 });
 
+test("泰嘉文档示例的双斜杠面单地址可下载，非泰嘉域名保留原始返回", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 17).toString("base64");
+  try {
+    let raw = "<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8888//printPdf/CORP1.pdf</printurl></printlabel>";
+    const downloaded = [];
+    const f = fixture(async (url) => {
+      if (String(url).includes("action=getOrderPrintLabel")) return new Response(raw);
+      downloaded.push(String(url));
+      return new Response("%PDF-1.4\nfixture");
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    f.data.shipments.push({ id: "SHP-URL", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,
+      live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    assert.equal((await f.service.label("SHP-URL")).type, "application/pdf");
+    assert.deepEqual(downloaded, ["http://k5.takesend.com:8888/printPdf/CORP1.pdf"]);
+    raw = "<printlabel><Ack>true</Ack><printurl>http://example.com/printPdf/CORP1.pdf</printurl></printlabel>";
+    await assert.rejects(f.service.label("SHP-URL"), (error) => {
+      assert.equal(error.carrierResponse, raw);
+      return true;
+    });
+    assert.equal(downloaded.length, 1);
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
 test("泰嘉未给面单地址时保留取面单接口原始返回", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
