@@ -1226,7 +1226,7 @@ export class WorkspaceUI {
         const notice = form.querySelector("#shipmentModeNotice");
         const submit = form.querySelector('[type="submit"]');
         if (notice) notice.textContent = provider.value === "泰嘉物流"
-          ? "泰嘉反馈当前接口并非电商小包接口，正式下单已暂停。请先取得泰嘉指定的电商小包 API 文档。"
+          ? "泰嘉产品代码已按后台核对；电商小包接口尚未确认并完成测试，正式下单仍暂停。"
           : isJiehangProvider(provider.value)
             ? "杰航正式打单接口尚未接入，暂不生成演练物流单。请先核对杰航 API 文档、ClientId、Token 和渠道权限。"
             : "这家物流商尚未接入正式打单，目前仅创建演练物流单。";

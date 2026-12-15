@@ -4,6 +4,9 @@ import {
   WorkspaceStore,
   STORAGE_KEY,
   seedWorkspace,
+  YANWEN_PRESETS,
+  FOURPX_PRESETS,
+  TAKESEND_PRESETS,
   csvEncode,
   csvParse,
   SF_INTERNATIONAL_PRESETS,
@@ -278,6 +281,51 @@ test("顺丰国际最新渠道自动补入，旧小包移除且待确认渠道�
   assert.equal(store.data.presets.filter((row) => row.provider === "SF IECS" && !row.productCode).every((row) => row.enabled === false), true);
   const reloaded = new WorkspaceStore({ ...memory(), value: JSON.stringify(store.data) });
   assert.equal(reloaded.data.presets.filter((row) => row.provider === "SF IECS").length, 6);
+});
+test("燕文七个渠道补入现有工作区，保留已手动录入的同代码方案", () => {
+  const storage = memory(), legacy = seedWorkspace();
+  legacy.presets = legacy.presets.filter((row) => row.provider !== "Yanwen");
+  legacy.presets.push({ id: "YW-CUSTOM", name: "自定义燕文普货", provider: "Yanwen", channel: "481", productCode: "", enabled: false });
+  legacy.settings.catalogMigrations = [];
+  storage.value = JSON.stringify(legacy);
+  const store = new WorkspaceStore(storage);
+  const yanwen = store.data.presets.filter((row) => row.provider === "Yanwen");
+  assert.equal(yanwen.length, YANWEN_PRESETS.length);
+  assert.equal(yanwen.find((row) => row.channel === "481").id, "YW-CUSTOM");
+  assert.deepEqual(yanwen.filter((row) => row.id !== "YW-CUSTOM").map((row) => [row.name, row.channel, row.productCode]),
+    YANWEN_PRESETS.filter((row) => row.channel !== "481").map((row) => [row.name, row.channel, row.productCode]));
+  const reloaded = new WorkspaceStore({ ...memory(), value: JSON.stringify(store.data) });
+  assert.equal(reloaded.data.presets.filter((row) => row.provider === "Yanwen").length, YANWEN_PRESETS.length);
+});
+test("递四方四个渠道补入现有工作区，保留已手动录入的同代码方案", () => {
+  const storage = memory(), legacy = seedWorkspace();
+  legacy.presets = legacy.presets.filter((row) => row.providerName !== "递四方 4PX");
+  legacy.presets.push({ id: "4PX-CUSTOM", name: "自定义联邮通普货", provider: "其他", providerName: "递四方", channel: "QC", productCode: "", enabled: false });
+  legacy.settings.catalogMigrations = [];
+  storage.value = JSON.stringify(legacy);
+  const store = new WorkspaceStore(storage);
+  const fourpx = store.data.presets.filter((row) => /递四方|4px/i.test(row.providerName || ""));
+  assert.equal(fourpx.length, FOURPX_PRESETS.length);
+  assert.equal(fourpx.find((row) => row.channel === "QC").id, "4PX-CUSTOM");
+  assert.deepEqual(fourpx.filter((row) => row.id !== "4PX-CUSTOM").map((row) => [row.name, row.channel, row.productCode]),
+    FOURPX_PRESETS.filter((row) => row.channel !== "QC").map((row) => [row.name, row.channel, row.productCode]));
+  const reloaded = new WorkspaceStore({ ...memory(), value: JSON.stringify(store.data) });
+  assert.equal(reloaded.data.presets.filter((row) => /递四方|4px/i.test(row.providerName || "")).length, FOURPX_PRESETS.length);
+});
+test("泰嘉九个已核对代码补入现有工作区，保留已有同代码方案", () => {
+  const storage = memory(), legacy = seedWorkspace();
+  legacy.presets = legacy.presets.filter((row) => row.providerName !== "泰嘉物流");
+  legacy.presets.push({ id: "TS-CUSTOM", name: "自定义美国泡货", provider: "其他", providerName: "泰嘉物流", channel: "US_E_V", productCode: "", enabled: false });
+  legacy.settings.catalogMigrations = [];
+  storage.value = JSON.stringify(legacy);
+  const store = new WorkspaceStore(storage);
+  const takesend = store.data.presets.filter((row) => row.providerName === "泰嘉物流");
+  assert.equal(takesend.length, TAKESEND_PRESETS.length);
+  assert.equal(takesend.find((row) => row.channel === "US_E_V").id, "TS-CUSTOM");
+  assert.deepEqual(takesend.filter((row) => row.id !== "TS-CUSTOM").map((row) => [row.name, row.channel, row.productCode]),
+    TAKESEND_PRESETS.filter((row) => row.channel !== "US_E_V").map((row) => [row.name, row.channel, row.productCode]));
+  const reloaded = new WorkspaceStore({ ...memory(), value: JSON.stringify(store.data) });
+  assert.equal(reloaded.data.presets.filter((row) => row.providerName === "泰嘉物流").length, TAKESEND_PRESETS.length);
 });
 test("每个物流渠道可保存独立面单格式并拒绝无效设置", () => {
   const store = new WorkspaceStore(memory());

@@ -95,6 +95,67 @@ export const SF_INTERNATIONAL_PRESETS = [
     enabled: false,
   },
 ]);
+export const YANWEN_PRESETS = [
+  ["481", "燕文专线追踪-普货"],
+  ["484", "燕文专线追踪-特货"],
+  ["155", "中邮上海线下E邮宝"],
+  ["437", "燕文航空挂号-普货"],
+  ["1557", "燕文大货专线追踪-普货"],
+  ["456", "燕文航空挂号-特货"],
+  ["842", "燕文澳洲快线-普货"],
+].map(([productCode, name]) => ({
+  id: `P-YW-${productCode}`,
+  name,
+  provider: "Yanwen",
+  channel: productCode,
+  productCode,
+  countries: "",
+  weightLimit: "",
+  paper: "100×150mm",
+  notes: "燕文渠道代码；正式下单前需确认账号渠道权限并接通燕文 API。",
+  enabled: true,
+}));
+export const FOURPX_PRESETS = [
+  ["QC", "联邮通标准挂号-普货"],
+  ["S1469", "联邮通大货专线挂号-普货"],
+  ["OH", "联邮通标准挂号-带电"],
+  ["S5118", "美国岛屿专线-普货"],
+].map(([productCode, name]) => ({
+  id: `P-4PX-${productCode}`,
+  name,
+  provider: "其他",
+  providerName: "递四方 4PX",
+  channel: productCode,
+  productCode,
+  countries: "",
+  weightLimit: "",
+  paper: "100×150mm",
+  notes: "递四方渠道代码；正式下单前需确认账号渠道权限并接通 4PX API。",
+  enabled: true,
+}));
+export const TAKESEND_PRESETS = [
+  ["USEX6", "美国空派快递6000"],
+  ["USEX18", "美国空派快递18000"],
+  ["US_E_V", "美国普货泡货18000"],
+  ["US_PCN18", "美国大包普货18000快线"],
+  ["EU_V", "欧洲普货泡货18000"],
+  ["USAIRDHL6", "美国空派DHL包税6000普货"],
+  ["USAIRDHL5", "美国空派DHL包税5000普货"],
+  ["UK_V", "英国普货泡货18000"],
+  ["SGEMS", "新加坡EMS"],
+].map(([productCode, name]) => ({
+  id: `P-TS-${productCode}`,
+  name,
+  provider: "其他",
+  providerName: "泰嘉物流",
+  channel: productCode,
+  productCode,
+  countries: "",
+  weightLimit: "",
+  paper: "100×150mm",
+  notes: "产品代码已按泰嘉后台核对；正式电商小包 API 下单仍需接口测试。",
+  enabled: true,
+}));
 export const TASK_STATES = [
   "待领取",
   "拣货中",
@@ -139,6 +200,35 @@ function syncOrderDefaults(data) {
       if (!data.presets.some((row) => row.id === preset.id || (preset.productCode && row.productCode === preset.productCode)))
         data.presets.push(structuredClone(preset));
     data.settings.catalogMigrations.push(sfMigration);
+  }
+  const yanwenMigration = "yanwen-products-2026-12-15-v1";
+  if (!data.settings.catalogMigrations.includes(yanwenMigration)) {
+    if (!Array.isArray(data.presets)) data.presets = [];
+    for (const preset of YANWEN_PRESETS)
+      if (!data.presets.some((row) => row.id === preset.id ||
+          (row.provider === "Yanwen" && (row.productCode === preset.productCode || row.channel === preset.channel))))
+        data.presets.push(structuredClone(preset));
+    data.settings.catalogMigrations.push(yanwenMigration);
+  }
+  const fourpxMigration = "fourpx-products-2026-12-15-v1";
+  if (!data.settings.catalogMigrations.includes(fourpxMigration)) {
+    if (!Array.isArray(data.presets)) data.presets = [];
+    for (const preset of FOURPX_PRESETS)
+      if (!data.presets.some((row) => row.id === preset.id ||
+          (/递四方|4px/i.test(row.provider === "其他" ? row.providerName || "" : row.provider || "") &&
+           (row.productCode === preset.productCode || row.channel === preset.channel))))
+        data.presets.push(structuredClone(preset));
+    data.settings.catalogMigrations.push(fourpxMigration);
+  }
+  const takesendMigration = "takesend-products-2026-12-15-v1";
+  if (!data.settings.catalogMigrations.includes(takesendMigration)) {
+    if (!Array.isArray(data.presets)) data.presets = [];
+    for (const preset of TAKESEND_PRESETS)
+      if (!data.presets.some((row) => row.id === preset.id ||
+          (/泰嘉|takesend/i.test(row.provider === "其他" ? row.providerName || "" : row.provider || "") &&
+           (row.productCode === preset.productCode || row.channel === preset.channel))))
+        data.presets.push(structuredClone(preset));
+    data.settings.catalogMigrations.push(takesendMigration);
   }
   for (const preset of data.presets || []) {
     if (!LABEL_SOURCES.includes(preset.labelSource)) preset.labelSource = "物流商官方面单";
@@ -542,6 +632,9 @@ export function seedWorkspace() {
         enabled: true,
       },
       ...structuredClone(SF_INTERNATIONAL_PRESETS),
+      ...structuredClone(YANWEN_PRESETS),
+      ...structuredClone(FOURPX_PRESETS),
+      ...structuredClone(TAKESEND_PRESETS),
     ],
     skus: [
       {
