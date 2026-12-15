@@ -152,7 +152,7 @@ export const TAKESEND_PRESETS = [
   productCode,
   countries: "",
   weightLimit: "",
-  paper: "100×150mm",
+  paper: productCode === "EU_V" ? "100×100mm" : "100×150mm",
   notes: "产品代码已按泰嘉后台核对；正式电商小包 API 下单仍需接口测试。",
   enabled: true,
 }));

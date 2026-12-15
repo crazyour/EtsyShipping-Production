@@ -282,6 +282,100 @@ test("泰嘉未给面单地址时保留取面单接口原始返回", async () =>
   }
 });
 
+test("泰嘉 EU_V 渠道使用其明确支持的 100×100 标签", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 14).toString("base64");
+  try {
+    const requests = [];
+    const f = fixture(async (url, options) => {
+      requests.push(String(url));
+      if (String(url).includes("action=getPageLabelByChannelCode")) {
+        assert.deepEqual(JSON.parse(new URLSearchParams(options.body).get("xml")),
+          { token: "TOKEN", clientid: "CID", channelCode: "EU_V" });
+        return new Response(JSON.stringify({ StatusCode: true, pagerList: [
+          { pagerCode: "100-100", pagerName: "label(100*100)" },
+          { pagerCode: "A4-6-1", pagerName: "A4 (2 orders + distribution)" },
+        ] }), { status: 200 });
+      }
+      if (String(url).includes("action=getOrderPrintLabel")) {
+        assert.match(new URLSearchParams(options.body).get("xml"), /<paper>100-100<\/paper>/);
+        return new Response("<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/EU_V.pdf</printurl></printlabel>", { status: 200 });
+      }
+      return new Response("%PDF-1.4\nfixture", { status: 200 });
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    f.data.shipments.push({ id: "SHP-EU", orderId: "ORD-LIVE", events: [], status: "待交运", weight: 100, fee: 0,
+      channel: "EU_V", labelSettings: { paper: "100×150mm" },
+      live: { provider: "takesend", corpBillid: "TS2612153054807" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    const label = await f.service.label("SHP-EU");
+    assert.equal(label.type, "application/pdf");
+    assert.equal(requests.filter((url) => url.includes("action=getPageLabelByChannelCode")).length, 1);
+    assert.equal(requests.filter((url) => url.includes("action=getOrderPrintLabel")).length, 1);
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("泰嘉按所选渠道返回的纸张编码打印面单", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 16).toString("base64");
+  try {
+    for (const channel of ["USEX6", "USEX18", "US_E_V", "US_PCN18", "EU_V", "USAIRDHL6", "USAIRDHL5", "UK_V", "SGEMS"]) {
+      const f = fixture(async (url, options) => {
+        if (String(url).includes("action=getPageLabelByChannelCode")) {
+          assert.equal(JSON.parse(new URLSearchParams(options.body).get("xml")).channelCode, channel);
+          return new Response(JSON.stringify({ StatusCode: true, pagerList: [
+            { pagerCode: "A4-6-3", pagerName: "A4 (3 orders)" },
+          ] }), { status: 200 });
+        }
+        if (String(url).includes("action=getOrderPrintLabel")) {
+          assert.match(new URLSearchParams(options.body).get("xml"), /<paper>A4-6-3<\/paper>/);
+          return new Response("<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/OK.pdf</printurl></printlabel>");
+        }
+        return new Response("%PDF-1.4\nfixture");
+      });
+      await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+      f.data.shipments.push({ id: `SHP-${channel}`, orderId: "ORD-LIVE", events: [], status: "待交运", weight: 100, fee: 0,
+        channel, labelSettings: { paper: "100×150mm" }, live: { provider: "takesend", corpBillid: "CORP1" } });
+      f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+      assert.equal((await f.service.label(`SHP-${channel}`)).type, "application/pdf");
+    }
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("泰嘉明确拒绝其他渠道纸张且列出 100×100 时只重试一次", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 15).toString("base64");
+  try {
+    const papers = [];
+    const f = fixture(async (url, options) => {
+      if (String(url).includes("action=getOrderPrintLabel")) {
+        const paper = /<paper>([^<]+)<\/paper>/.exec(new URLSearchParams(options.body).get("xml"))?.[1];
+        papers.push(paper);
+        return new Response(paper === "100-150"
+          ? "<printlabel><Ack>false</Ack><Errror>打印标签异常：只支持【LABEL(100*100),A4】纸张</Errror></printlabel>"
+          : "<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/OK.pdf</printurl></printlabel>", { status: 200 });
+      }
+      return new Response("%PDF-1.4\nfixture", { status: 200 });
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    f.data.shipments.push({ id: "SHP-PAPER", orderId: "ORD-LIVE", events: [], status: "待交运", weight: 100, fee: 0,
+      channel: "USEX6", labelSettings: { paper: "100×150mm" },
+      live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    assert.equal((await f.service.label("SHP-PAPER")).type, "application/pdf");
+    assert.deepEqual(papers, ["100-150", "100-100"]);
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
 test("泰嘉追踪号稍后生成时可安全刷新并回写", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 10).toString("base64");
