@@ -50,6 +50,9 @@ test("更新时空字段保留原凭证，并拒绝未知字段和不安全地�
     assert.equal((await f.service.save("jiehang", { token: "" }, "admin")).configured, true);
     await assert.rejects(() => f.service.save("jiehang", { password: "browser-password" }, "admin"), /未知字段/);
     await assert.rejects(() => f.service.save("takesend", { clientId: "C1", authToken: "K1", apiBaseUrl: "http:\/\/example.com" }, "admin"), /必须使用 HTTPS/);
+    const takesend = await f.service.save("takesend", { clientId: "C1", authToken: "K1", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    assert.equal(takesend.configured, true);
+    await assert.rejects(() => f.service.save("takesend", { apiBaseUrl: "http://k5.takesend.com.evil.example:8180" }, "admin"), /必须使用 HTTPS/);
     await assert.rejects(() => f.service.save("unknown", {}, "admin"), /不支持的物流商/);
   } finally { f.restore(); }
 });
@@ -62,8 +65,8 @@ test("云途传统 OMS 允许官方 HTTP 根地址但拒绝其他明文地址", 
     }, "admin");
     assert.equal(saved.configured, true);
     assert.equal(saved.fields.find((field) => field.key === "apiBaseUrl").configured, true);
-    await assert.rejects(() => f.service.save("yuntu", { apiBaseUrl: "http://example.com" }, "admin"), /云途传统 OMS 仅允许/);
-    await assert.rejects(() => f.service.save("yuntu", { apiBaseUrl: "http://oms.api.yunexpress.com.evil.example" }, "admin"), /云途传统 OMS 仅允许/);
+    await assert.rejects(() => f.service.save("yuntu", { apiBaseUrl: "http://example.com" }, "admin"), /必须使用 HTTPS/);
+    await assert.rejects(() => f.service.save("yuntu", { apiBaseUrl: "http://oms.api.yunexpress.com.evil.example" }, "admin"), /必须使用 HTTPS/);
   } finally { f.restore(); }
 });
 
