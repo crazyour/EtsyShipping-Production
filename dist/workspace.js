@@ -1138,6 +1138,12 @@ export class WorkspaceUI {
       (o) => o.status === "待选物流" && !o.archived && this.matches(o),
     );
     const o = rows.find((o) => o.id === this.selection) || rows[0];
+    const submitted = this.data.shipments
+      .filter((shipment) => shipment.live?.provider === "takesend" && shipment.status !== "已取消")
+      .map((shipment) => ({ shipment, order: this.data.orders.find((order) => order.id === shipment.orderId) }))
+      .filter(({ order }) => order && !order.archived && this.matches(order))
+      .sort((a, b) => String(b.shipment.createdAt || "").localeCompare(String(a.shipment.createdAt || "")))
+      .slice(0, 20);
     return (
       this.heading("待选择物流") +
       `<div class="split-view">${this.panel(
@@ -1151,6 +1157,13 @@ export class WorkspaceUI {
             ),
           ),
       )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc(o.country + " / " + o.city)}</dd></dl>${this.shippingProducts(o)}<div class="notice">准备发货后加入代打单：商品 SKU 均能在库存表匹配时归入“库存货”，并按数量自动核对有货或缺货；否则归入“非库存货”，可在代打单中手动切换状态。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“全部订单”完成复核。"))}</div>` +
+      this.panel("已提交泰嘉的订单", submitted.length
+        ? table(["业务单号", "泰嘉公司单号", "订单状态", "操作"], submitted.map(({ order, shipment }) =>
+          "<tr><td>" + esc(order.number) + "</td><td>" + esc(shipment.live.corpBillid) +
+          "</td><td>" + tag(order.status) + "</td><td><div class=\"row-actions\">" +
+          btn("查看订单", "order", order.id) + btn("打开官方面单", "print-official", shipment.id) +
+          "</div></td></tr>"))
+        : empty("暂无已提交泰嘉的订单", "成功提交后可在这里查看订单与面单。")) +
       this.panel(
         "常用物流方案",
         table(
@@ -1257,7 +1270,17 @@ export class WorkspaceUI {
             detail.textContent = error.carrierResponse || error.message;
             printButton.after(detail);
           }
-          try { await this.store.refresh(); this.render(); }
+          try {
+            await this.store.refresh();
+            this.page = "orders";
+            this.query = o.number;
+            this.filter = "";
+            this.storeFilter = "";
+            this.countryFilter = "";
+            this.craftFilter = "";
+            this.pageNumber = 1;
+            this.render();
+          }
           catch { this.toast("订单已提交，请稍后刷新列表核对。"); }
           return;
         }

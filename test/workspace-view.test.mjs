@@ -59,6 +59,24 @@ test("available proxy-print cards expose item checks and direct print actions", 
   assert.match(html, /data-action="open-proxy-task"/);
 });
 
+test("已向泰嘉下单的订单仍列在物流选择页的已提交列表中", () => {
+  const order = { id: "ORDER-1", number: "ETSY-#4257125066", status: "仓库处理中",
+    recipient: "Buyer", country: "GB", product: "Wall Decor" };
+  const html = WorkspaceUI.prototype.shipping.call({
+    data: { orders: [order], shipments: [{ id: "SHP-1", orderId: order.id, status: "待交运",
+      createdAt: "2026-12-15T08:38:16Z", live: { provider: "takesend", corpBillid: "TS2612153024719" } }],
+    presets: [] },
+    selection: "", matches: () => true, heading: () => "", toolbar: () => "",
+    panel: (title, content) => title + content, shippingProducts: () => "",
+  });
+  assert.match(html, /已提交泰嘉的订单/);
+  assert.match(html, /ETSY-#4257125066/);
+  assert.match(html, /TS2612153024719/);
+  assert.match(html, /data-action="order" data-id="ORDER-1"/);
+  assert.match(html, /data-action="print-official" data-id="SHP-1"/);
+  assert.doesNotMatch(html, /data-action="shipping-draft"/);
+});
+
 test("picking slips retain platform and business order numbers", () => {
   const html = pickingOrderHeader({ externalId: "0012345678", number: "ETSY-0012345678" });
   assert.match(html, />订单号</);
