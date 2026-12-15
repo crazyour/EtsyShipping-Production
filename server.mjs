@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import bridge from "./api/bridge.js";
 import workspace from "./api/workspace.js";
 import logistics from "./api/logistics.js";
+import liveShipment from "./api/live-shipment.js";
 import { extractLocally } from "./lib/pdf-dev.mjs";
 
 // Local secrets stay outside static files and are never sent to the browser.
@@ -51,6 +52,7 @@ http.createServer(async (request, response) => {
     if (url.pathname === "/api/bridge") return await bridge(request, response);
     if (url.pathname === "/api/workspace") return await workspace(request, response);
     if (url.pathname === "/api/logistics") return await logistics(request, response);
+    if (url.pathname === "/api/live-shipment") return await liveShipment(request, response);
     if (request.method !== "GET" && request.method !== "HEAD") return sendNotFound(response);
     return await serveStatic(response, url.pathname);
   } catch {

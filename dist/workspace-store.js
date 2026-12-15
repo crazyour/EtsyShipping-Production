@@ -1101,6 +1101,31 @@ export class WorkspaceStore {
       return { shipmentId, stockStatus, proxyPrintType, deductions, shortages };
     });
   }
+  recordLiveShipment(orderId, values, live) {
+    if (!live || !/^[\w-]{1,100}$/.test(String(live.corpBillid || "")) ||
+        typeof live.tracking !== "string" || live.tracking.length > 100)
+      throw new Error("泰嘉返回的正式订单号无效。");
+    const result = this.createShipment(orderId, values);
+    const shipment = this.data.shipments.find((row) => row.id === result.shipmentId);
+    shipment.tracking = live.tracking;
+    shipment.live = { provider: "takesend", corpBillid: live.corpBillid, customerNumber: live.customerNumber };
+    shipment.events = [{ at: now(), text: "已向泰嘉正式提交订单", location: values.warehouse }];
+    this.data.audit[0].action = "创建泰嘉正式物流单";
+    this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+    return { ...result, corpBillid: live.corpBillid, tracking: live.tracking };
+  }
+  updateLiveTracking(shipmentId, tracking) {
+    if (typeof tracking !== "string" || !tracking.trim() || tracking.length > 100)
+      throw new Error("物流商追踪号无效。");
+    return this.commit("同步泰嘉追踪号", shipmentId, (data) => {
+      const shipment = data.shipments.find((row) => row.id === shipmentId && row.live?.provider === "takesend");
+      if (!shipment) throw new Error("未找到泰嘉正式物流单。");
+      if (shipment.tracking === tracking) return tracking;
+      shipment.tracking = tracking;
+      shipment.events.unshift({ at: now(), text: `泰嘉追踪号已更新：${tracking}`, location: shipment.warehouse });
+      return tracking;
+    });
+  }
   refreshProxyPrint() {
     return this.commit("刷新代打单", "缺货订单", (d) => {
       const orders = d.orders
@@ -1157,6 +1182,7 @@ export class WorkspaceStore {
         const s = d.shipments.find((s) => s.id === id);
         if (!s || s.status === "已取消")
           throw new Error("该物流单不存在或已经取消。");
+        if (s.live) throw new Error("正式物流单不能在工作区直接取消；请先通过物流商正式取消接口处理。");
         if (d.tasks.some((t) => t.shipmentId === id && t.status === "已交运"))
           throw new Error("已交运包裹不可直接取消，请通过异常处理记录结果。");
         s.status = "已取消";
@@ -1195,7 +1221,7 @@ export class WorkspaceStore {
       if (t.status === "待打印" && !values.printed)
         throw new Error("请先预览并确认已经完成打印。");
       if (t.status === "待交运" && !values.confirmed)
-        throw new Error("请确认演练包裹已交运。");
+        throw new Error("请确认包裹已交运。");
       t.status = TASK_STATES[index + 1];
       t.updatedAt = now();
       const s = d.shipments.find((s) => s.id === t.shipmentId);
@@ -1204,7 +1230,7 @@ export class WorkspaceStore {
         s.status = "运输中";
         s.events.unshift({
           at: now(),
-          text: "演练包裹已交运",
+          text: s.live ? "泰嘉正式包裹已交运" : "演练包裹已交运",
           location: t.warehouse,
         });
         const o = d.orders.find((o) => o.id === t.orderId);

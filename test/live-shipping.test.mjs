@@ -1,0 +1,149 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sharedFixture, exampleOrder } from "./shared-fixture.mjs";
+import { emptyWorkspace } from "../dist/workspace-sharing.js";
+import { workspacePrefix } from "../lib/shared-workspace.mjs";
+import { createLogisticsConfigService } from "../lib/logistics-config.mjs";
+import { createLiveShippingService } from "../lib/live-shipping.mjs";
+import { prepareTakesendOrder, parseTakesendCreated } from "../lib/takesend-k5.mjs";
+
+function fixture(fetcher) {
+  const base = sharedFixture();
+  const run = async ([command, ...args] = []) => {
+    if (command === "SET") {
+      if (args[2] === "NX" && base.values.has(args[0])) return null;
+      base.values.set(args[0], args[1]);
+      return "OK";
+    }
+    if (command === "DEL") { base.values.delete(args[0]); return 1; }
+    return base.run([command, ...args]);
+  };
+  const data = emptyWorkspace();
+  data.orders.push({ ...exampleOrder, id: "ORD-LIVE", number: "ZY-LIVE-1", status: "待选物流",
+    craftCategory: "未分类", sku: "BM-01", phone: "15551234567", state: "WA" });
+  data.warehouses[1] = { ...data.warehouses[1], sender: "Sender", address: "1 Shipping Road",
+    phone: "123456789", postal: "200000" };
+  data.presets.push({ id: "P-LIVE", name: "美国专线", provider: "其他", providerName: "泰嘉物流",
+    channel: "USEX6", enabled: true });
+  data.customsCategories.push({ id: "C-LIVE", name: "书签", englishName: "Brass bookmark",
+    hsCode: "830629", material: "Brass", usage: "Decoration", value: 12, currency: "USD", enabled: true });
+  base.values.set(`${workspacePrefix()}:data`, JSON.stringify(data));
+  const shipmentValues = { preset: "P-LIVE", warehouse: "上海仓", weight: 100, customsCategoryId: "C-LIVE" };
+  return { ...base, run, data, shipmentValues, service: createLiveShippingService(run, fetcher) };
+}
+
+test("泰嘉请求包含真实收发件、渠道和申报资料，并拒绝演练仓库", () => {
+  const f = fixture();
+  const body = prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }).body;
+  assert.equal(body.OrderDatas[0].ChannelCode, "USEX6");
+  assert.equal(body.OrderDatas[0].Recipient.Tel, "15551234567");
+  assert.equal(body.OrderDatas[0].Sender.Country, "CN");
+  assert.equal(body.OrderDatas[0].OrderItems[0].Price, "12.00");
+  assert.equal(body.OrderDatas[0].TotalWeight, "0.100");
+  f.data.warehouses[1].address = "演练地址";
+  assert.throws(() => prepareTakesendOrder(f.data, "ORD-LIVE", f.shipmentValues, { clientId: "CID", authToken: "TOKEN" }), /仓库发件地址/);
+});
+
+test("只有泰嘉明确成功并返回公司单号才确认正式下单", () => {
+  assert.deepEqual(parseTakesendCreated({ statusCode: "success", returnDatas: [{ statusCode: "success", customerNumber: "A", corpBillid: "CORP1", trackNumber: "TR1" }] }, "A"),
+    { corpBillid: "CORP1", tracking: "TR1", customerNumber: "A" });
+  assert.throws(() => parseTakesendCreated({ statusCode: "success", returnDatas: [] }, "A"), /无法确认/);
+});
+
+test("正式下单只发送一次，回写真实单号并保留幂等结果", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+  try {
+    let calls = 0;
+    const f = fixture(async (url, options) => {
+      calls++;
+      assert.equal(url, "http://k5.takesend.com:8180/PostInterfaceService?method=createOrder");
+      const request = JSON.parse(options.body);
+      assert.equal(request.Verify.Clientid, "CID");
+      return new Response(JSON.stringify({ statusCode: "success", returnDatas: [{ statusCode: "success",
+        customerNumber: request.OrderDatas[0].CustomerNumber, corpBillid: "CORP1", trackNumber: "TR1" }] }), { status: 200 });
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    const first = await f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin");
+    const second = await f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin");
+    assert.equal(calls, 1);
+    assert.equal(first.shipmentId, second.shipmentId);
+    const saved = JSON.parse(f.values.get(`${workspacePrefix()}:data`));
+    assert.equal(saved.shipments[0].tracking, "TR1");
+    assert.equal(saved.shipments[0].live.corpBillid, "CORP1");
+    assert.equal(saved.inventory.find((row) => row.sku === "BM-01").quantity, 99);
+    assert.equal(saved.shipments[0].events[0].text, "已向泰嘉正式提交订单");
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("泰嘉超时后锁定该订单，防止用户重试造成双单", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString("base64");
+  try {
+    let calls = 0;
+    const f = fixture(async () => { calls++; throw new Error("timeout"); });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /结果未知/);
+    await assert.rejects(f.service.create({ orderId: "ORD-LIVE", values: f.shipmentValues }, "admin"), /勿重复提交/);
+    assert.equal(calls, 1);
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("官方面单经服务端下载，且只能取泰嘉可信域名的 PDF", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+  try {
+    const requests = [];
+    const f = fixture(async (url, options) => {
+      requests.push(String(url));
+      if (String(url).includes("method=printOrderLabel")) {
+        assert.equal(JSON.parse(options.body).CorpBillidDatas[0].CorpBillid, "CORP1");
+        return new Response(JSON.stringify({ statusCode: "success", url: "http://k5.takesend.com:8180/labels/CORP1.pdf" }), { status: 200 });
+      }
+      return new Response("%PDF-1.4\nfixture", { status: 200 });
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    f.data.shipments.push({ id: "SHP-LIVE", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,
+      live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    const label = await f.service.label("SHP-LIVE");
+    assert.equal(label.type, "application/pdf");
+    assert.deepEqual(requests, [
+      "http://k5.takesend.com:8180/PostInterfaceService?method=printOrderLabel",
+      "http://k5.takesend.com:8180/labels/CORP1.pdf",
+    ]);
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
+test("泰嘉追踪号稍后生成时可安全刷新并回写", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 10).toString("base64");
+  try {
+    const f = fixture(async (url, options) => {
+      assert.match(String(url), /method=searchOrderTracknumber$/);
+      assert.equal(JSON.parse(options.body).CorpBillidDatas[0].CorpBillid, "CORP1");
+      return new Response(JSON.stringify({ statusCode: "success", returnDatas: [{
+        statusCode: "success", corpBillid: "CORP1", trackNumber: "TRACK-LATER",
+      }] }), { status: 200 });
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    f.data.shipments.push({ id: "SHP-LIVE", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,
+      warehouse: "上海仓", tracking: "", live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    const result = await f.service.refreshTracking("SHP-LIVE", "admin");
+    assert.equal(result.tracking, "TRACK-LATER");
+    assert.equal(JSON.parse(f.values.get(`${workspacePrefix()}:data`)).shipments[0].tracking, "TRACK-LATER");
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});

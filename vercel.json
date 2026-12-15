@@ -18,6 +18,9 @@
     },
     "api/logistics.js": {
       "maxDuration": 60
+    },
+    "api/live-shipment.js": {
+      "maxDuration": 60
     }
   },
   "headers": [

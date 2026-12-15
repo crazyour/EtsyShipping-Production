@@ -43,13 +43,19 @@ test("available proxy-print cards expose item checks and direct print actions", 
   };
   const html = WorkspaceUI.prototype.proxyPrintOrders.call({
     query: "",
-    data: { tasks: [{ id: "TASK-1", orderId: order.id, warehouse: "东京仓", status: "待领取" }] },
+    data: { shipments: [], tasks: [{ id: "TASK-1", orderId: order.id, warehouse: "东京仓", status: "待领取" }] },
   }, [order]);
   assert.equal((html.match(/class="proxy-print-product"/g) || []).length, 2);
   assert.match(html, /尺寸[\s\S]*10 cm[\s\S]*数量[\s\S]*× 1[\s\S]*颜色[\s\S]*Gold/);
   assert.match(html, /proxy-print-customization[\s\S]*定制内容[\s\S]*Engrave: Alice\nDate: 2026/);
   assert.match(html, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="print-proxy-picking"/);
+  const live = WorkspaceUI.prototype.proxyPrintOrders.call({
+    query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend" } }],
+      tasks: [{ id: "TASK-1", orderId: order.id, warehouse: "东京仓", status: "待打印" }] },
+  }, [order]);
+  assert.match(live, /data-action="print-official" data-id="SHP-LIVE"/);
+  assert.doesNotMatch(live, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="open-proxy-task"/);
 });
 

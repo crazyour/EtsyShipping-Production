@@ -146,7 +146,7 @@ const logisticsDefaults = [
   { id: "fourpx", name: "递四方 4PX", loginUrl: "https://open.asia.4px.com/login", docsUrl: "https://open.asia.4px.com/apiInfo/merchant", guide: "FOP 开放平台 → 企业认证 → 接入管理 → 我的 APP → 新增；审核通过后取得 AppKey 和 AppSecret。", fields: [["appKey", "AppKey", true, false], ["appSecret", "AppSecret", true, true], ["accessToken", "Access Token（商户直连可留空）", false, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
   { id: "cainiao", name: "菜鸟国际快递", loginUrl: "https://gpn.cainiao.com/home", docsUrl: "https://gpn.cainiao.com/helpdetail?slug=kxgdowiavqfh1qst", guide: "确认企业账号后新建自研应用，取得 AppKey、签名 appSecret、资源 Code；账号 ID 在个人中心查看。", fields: [["appKey", "AppKey", true, false], ["appSecret", "签名 appSecret", true, true], ["resourceCode", "资源 Code", true, false], ["accountId", "菜鸟账号 ID", true, false], ["apiBaseUrl", "正式 API 地址", false, false]] },
   { id: "sfInternational", name: "顺丰国际", loginUrl: "https://open.sf-express.com/", docsUrl: "https://open.sf-express.com/Api/ApiDetails?level3=852", guide: "丰桥开放平台创建应用后取得顾客编码和生产校验码，关联 COM_RECE_IUOP_* 国际件 API；国际件客户编码在 IUOP 商家后台申请。", fields: [["partnerId", "顾客编码（partnerID）", true, false], ["checkWord", "生产校验码（checkWord）", true, true], ["customerCode", "国际件客户编码（customerCode）", true, false], ["monthlyCard", "运费月结卡号（走月结时填）", false, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
-  { id: "takesend", name: "泰嘉物流", loginUrl: "https://k5.takesend.com/", docsUrl: "https://www.takesend.com/API/", guide: "使用 clientid + authtoken/token 鉴权。接口文档列出 HTTP :8180，官网较早的公告称地址已改为无端口；保存配置不会连接泰嘉，真实调用前请向泰嘉确认当前地址和安全传输方式。", fields: [["clientId", "客户编码（clientid）", true, false], ["authToken", "API 验证码（authtoken/token）", true, true], ["apiBaseUrl", "API 根地址（按泰嘉文档）", false, false]] },
+  { id: "takesend", name: "泰嘉物流", loginUrl: "https://k5.takesend.com/", docsUrl: "https://www.takesend.com/API/", guide: "使用 clientid + authtoken/token 鉴权。正式打单使用 HTTP :8180；该链路不加密，请向泰嘉确认当前有效地址及更安全的接入方式。仅保存配置不会下单。", fields: [["clientId", "客户编码（clientid）", true, false], ["authToken", "API 验证码（authtoken/token）", true, true], ["apiBaseUrl", "API 根地址（按泰嘉文档）", false, false]] },
   { id: "zheyu", name: "上海哲誉", loginUrl: "", docsUrl: "", guide: "尚未收到上海哲誉的专属 API 凭证和官方文档；已确认现有客户编码和验证码属于泰嘉，不得用于哲誉。", fields: [["customerCode", "客户编码", true, false], ["verificationCode", "API 验证码", true, true], ["apiBaseUrl", "HTTPS 正式 API 地址", true, false]] },
   { id: "jiehang", name: "杰航国际", loginUrl: "https://xt.jiehang.net/new_index.jsp", docsUrl: "https://xt.jiehang.net/sysstyle/clientApi/New-k5-API.pdf", guide: "官方接口文档要求单独的 Clientid 和 Token，两者均由物流商提供；网页登录密码不能当作 Token。", fields: [["clientId", "ClientId", true, false], ["token", "Token", true, true], ["apiBaseUrl", "正式 API 地址", false, false]] },
 ].map((provider) => ({ ...provider, configured: false, updatedAt: "", fields: provider.fields.map(([key, label, required, secret]) => ({ key, label, required, secret, configured: false, hint: "" })) }));
@@ -705,6 +705,7 @@ export class WorkspaceUI {
     return `<div class="proxy-print-orders">${rows.map((order) => {
       const type = order.proxyPrintType || "非库存货";
       const task = this.data.tasks.find((row) => row.orderId === order.id && row.status !== "已取消");
+      const shipment = this.data.shipments.find((row) => row.orderId === order.id && row.status !== "已取消");
       const toggle = type === "非库存货"
         ? `<button type="button" class="action-button proxy-stock-toggle" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} 标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}">标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}</button>`
         : "";
@@ -715,7 +716,7 @@ export class WorkspaceUI {
         return `<article class="proxy-print-product">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(item.title || `商品 ${index + 1}`)}</strong><small>SKU：${esc(item.sku || item.platformSku || "未填写")}</small><dl><div><dt>尺寸</dt><dd>${esc(size)}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div><dt>颜色</dt><dd>${esc(color)}</dd></div>${customization ? `<div class="proxy-print-customization"><dt>定制内容</dt><dd>${esc(customization)}</dd></div>` : ""}</dl></div></article>`;
       }).join("");
       const printActions = order.proxyPrintStatus === "有货"
-        ? `<div class="proxy-print-fulfillment"><div><strong>打印与仓库对接</strong><small>${task ? `${esc(task.id)} · ${esc(task.warehouse)} · ${esc(task.status)}` : "仓库任务尚未生成"}</small></div><div class="proxy-print-order-actions">${btn("打印面单", "print-proxy-label", order.id, true)}${btn("打印拣货单", "print-proxy-picking", order.id)}${task ? btn("打开仓库任务", "open-proxy-task", task.id) : ""}</div></div>`
+        ? `<div class="proxy-print-fulfillment"><div><strong>打印与仓库对接</strong><small>${task ? `${esc(task.id)} · ${esc(task.warehouse)} · ${esc(task.status)}` : "仓库任务尚未生成"}</small></div><div class="proxy-print-order-actions">${shipment?.live ? btn("打印泰嘉官方面单", "print-official", shipment.id, true) : btn("打印演练标签", "print-proxy-label", order.id, true)}${btn("打印拣货单", "print-proxy-picking", order.id)}${task ? btn("打开仓库任务", "open-proxy-task", task.id) : ""}</div></div>`
         : "";
       return `<article class="proxy-print-order" data-order="${esc(order.id)}"><header><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small>${order.proxyPrintStatus === "缺货" && order.proxyPrintShortages?.length ? `<small class="proxy-stock-reason">${esc(order.proxyPrintShortages.join("；"))}</small>` : ""}</div><div class="proxy-print-order-actions">${proxyPrintTypeTag(type)}${stockTag(order.proxyPrintStatus)}${tag(order.status)}${toggle}${btn("查看详情", "order", order.id)}</div></header><div class="proxy-print-products">${products}</div>${printActions}</article>`;
     }).join("")}</div>`;
@@ -967,7 +968,7 @@ export class WorkspaceUI {
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
       ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品及数量</label>' : ""}
-      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking)}（演练物流单）` : "尚未选择物流与发货仓库"}</p></section>
+      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking || shipment.live?.corpBillid || "待生成追踪号")}（${shipment.live ? "正式物流单" : "演练物流单"}）` : "尚未选择物流与发货仓库"}</p></section>
       <section class="order-detail-section"><h3>礼品留言</h3><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p></section>
       <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? "<p>礼品订单</p>" : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
       <details class="order-extra"><summary>处理记录</summary>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}</details>`,
@@ -1183,7 +1184,7 @@ export class WorkspaceUI {
     const initialCustoms = customsCategories.length === 1 ? customsCategories[0].id : "";
     this.dialogForm(
       "发货草稿 · " + o.number,
-      `<p class="notice">当前创建的是演练物流单，不会向物流商下单或取得官方面单。确认后会核对每件商品的 SKU 库存；库存不足时暂不扣减。</p>
+      `<p class="notice" id="shipmentModeNotice">请选择物流公司。泰嘉物流会向正式 API 下单；其他物流公司目前只创建演练单。</p>
       <section class="shipping-review-section" aria-labelledby="shippingProductReview"><h3 id="shippingProductReview">商品、规格与定制内容（打单前核对）</h3>${this.shippingProducts(o)}</section>
       ${!customsCategories.length ? '<p class="notice" role="alert">还没有可用的报关品类。请先到“业务设置 → 报关品类”维护海关编码和欧盟代码。</p>' : ""}
       ${fields([
@@ -1191,7 +1192,7 @@ export class WorkspaceUI {
         field("preset", "物流产品 / 方案", "select", { options: [["", "请先选择物流公司"]], required: true }),
         field("warehouse", "发货仓库", "select", { options: this.data.warehouses.filter((w) => w.enabled).map((w) => w.name), required: true }),
         field("weight", "包裹重量(g)", "number", { min: 1, required: true }),
-        field("fee", "演练运费(CNY)", "number", { min: 0 }),
+        field("fee", "预计运费(CNY)", "number", { min: 0 }),
         field("customsCategoryId", "报关品类", "select", { options: customsOptions, required: true }),
         field("vatTaxId", "VAT / 税号"),
       ], { weight: 100, fee: 0, customsCategoryId: initialCustoms, vatTaxId: o.taxId || "" })}
@@ -1201,12 +1202,20 @@ export class WorkspaceUI {
         const selected = enabledPresets.find((preset) => preset.id === v.preset);
         if (!selected || presetProviderName(selected) !== v.provider) throw new Error("请先选择物流公司，再选择该公司的物流产品。");
         const { provider, ...shipmentValues } = v;
-        const result = await this.store.createShipment(id, shipmentValues);
+        let result;
+        if (provider === "泰嘉物流") {
+          if (!this.store.cloud) throw new Error("泰嘉正式打单只在站点管理员的云端工作区开放。");
+          result = await this.request("/api/live-shipment", { method: "POST", body: JSON.stringify({ orderId: id, values: shipmentValues }) });
+          await this.store.refresh();
+          this.toast(`泰嘉正式下单成功：${result.corpBillid}。可在仓库任务中打印官方面单。`);
+          return;
+        }
+        result = await this.store.createShipment(id, shipmentValues);
         this.toast(result.stockStatus === "有货"
           ? `已加入代打单（有货），并扣减 ${result.deductions.reduce((sum, item) => sum + item.quantity, 0)} 件库存`
           : "已加入代打单（缺货），库存未扣减");
       },
-      "创建演练物流单",
+      "创建物流单",
       true,
     );
     queueMicrotask(() => {
@@ -1218,6 +1227,12 @@ export class WorkspaceUI {
       if (!provider || !preset || !select || !preview) return;
       const renderPresets = () => {
         const matching = enabledPresets.filter((item) => presetProviderName(item) === provider.value);
+        const notice = form.querySelector("#shipmentModeNotice");
+        const submit = form.querySelector('[type="submit"]');
+        if (notice) notice.textContent = provider.value === "泰嘉物流"
+          ? "泰嘉将正式下单并可能产生费用。接口使用 HTTP，请确认收件资料、仓库发件资料和 SKU 申报资料正确；结果不明时先在泰嘉后台核对，勿重复提交。"
+          : "这家物流商尚未接入正式打单，目前仅创建演练物流单。";
+        if (submit) submit.textContent = provider.value === "泰嘉物流" ? "向泰嘉正式下单" : "创建演练物流单";
         preset.disabled = !provider.value;
         preset.innerHTML = options([
           ["", provider.value ? "请选择物流产品 / 方案" : "请先选择物流公司"],
@@ -1284,7 +1299,7 @@ export class WorkspaceUI {
       (t
         ? this.panel(
             "当前任务详情",
-            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>演练物流单无官方面单文件。</p><button class="action-button" disabled>未连接物流商</button></article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
+            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? "从泰嘉正式接口获取原面单。" : "演练物流单无官方面单文件。"}</p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? btn("打开官方面单", "print-official", t.shipmentId) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
           )
         : "")
     );
@@ -1309,7 +1324,7 @@ export class WorkspaceUI {
     else if (t.status === "待交运")
       this.confirm(
         "确认交运",
-        "确认该演练包裹已完成核对、称重和打印？确认后生成 Etsy 人工回填任务。",
+        `${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? "确认泰嘉官方面单已打印并贴在实物包裹上" : "确认该演练包裹已完成核对、称重和打印"}？确认后生成 Etsy 人工回填任务。`,
         async () => {
           await this.store.advanceTask(id, { confirmed: true });
           this.toast("已交运，人工回填任务已生成");
@@ -1451,7 +1466,7 @@ export class WorkspaceUI {
     if (!s) return;
     this.dialogForm(
       "物流详情 · " + s.tracking,
-      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd></dl>${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
+      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd>${s.live ? `<dt>泰嘉公司单号</dt><dd>${esc(s.live.corpBillid)}</dd><dt>追踪号</dt><dd>${esc(s.tracking || "泰嘉尚未生成")}</dd>` : ""}</dl>${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${s.live ? `${btn("从泰嘉刷新追踪号", "refresh-live-tracking", id)}${btn("打开官方面单", "print-official", id)}` : btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">${s.live ? "本单已向泰嘉正式提交。追踪号尚未生成时，请勿填写到 Etsy；取消须先在泰嘉后台处理。" : "本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。"}</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
       null,
       "",
       true,
@@ -1461,7 +1476,7 @@ export class WorkspaceUI {
   returns() {
     return (
       this.heading("Etsy 人工回填") +
-      `<div class="notice">不会自动写回 Etsy。演练追踪号不可填写到真实订单。</div>` +
+      `<div class="notice">不会自动写回 Etsy。只有正式物流单且已取得真实追踪号时，才能用于真实订单；演练追踪号不可回填。</div>` +
       this.panel(
         "人工回填任务",
         table(
@@ -2025,6 +2040,27 @@ export class WorkspaceUI {
       case "print-order":
         this.printDocument(id);
         break;
+      case "print-official": {
+        const tab = window.open("about:blank", "_blank");
+        if (!tab) throw new Error("浏览器阻止了面单窗口，请允许本站打开新窗口。");
+        tab.opener = null;
+        try {
+          const response = await fetch(`/api/live-shipment?label=${encodeURIComponent(id)}`, {
+            headers: { "x-admin-action": "1" }, credentials: "same-origin",
+          });
+          if (!response.ok) {
+            const result = await response.json();
+            throw new Error(result.error || "官方面单暂不可用。");
+          }
+          const url = URL.createObjectURL(await response.blob());
+          tab.location.href = url;
+          setTimeout(() => URL.revokeObjectURL(url), 120_000);
+        } catch (error) {
+          tab.close();
+          throw error;
+        }
+        break;
+      }
       case "print-picking":
       case "print-label": {
         const t = this.data.tasks.find((t) => t.id === id);
@@ -2065,6 +2101,13 @@ export class WorkspaceUI {
           "记录事件",
         );
         break;
+      case "refresh-live-tracking": {
+        const result = await this.request("/api/live-shipment", { method: "POST", body: JSON.stringify({ action: "refreshTracking", shipmentId: id }) });
+        await this.store.refresh();
+        this.toast(`泰嘉追踪号已更新：${result.tracking}`);
+        this.shipment(id);
+        break;
+      }
       case "cancel-shipment":
         this.dialogForm(
           "取消演练物流单",
@@ -2080,10 +2123,11 @@ export class WorkspaceUI {
         const r = this.data.returns.find((r) => r.id === id);
         const o = this.data.orders.find((o) => o.id === r.orderId);
         const s = this.data.shipments.find((s) => s.id === r.shipmentId);
-        const text = `演练资料，不可填入真实订单\n平台订单：${o.externalId}\n承运商：${s.provider}\n追踪号：${s.tracking}`;
+        if (s.live && !s.tracking) throw new Error("泰嘉尚未返回追踪号，请在泰嘉后台核对后再回填 Etsy。");
+        const text = `${s.live ? "正式物流单；请核对追踪号后回填" : "演练资料，不可填入真实订单"}\n平台订单：${o.externalId}\n承运商：${s.provider}\n追踪号：${s.tracking}`;
         try {
           await navigator.clipboard.writeText(text);
-          this.toast("演练回填资料已复制");
+          this.toast(s.live ? "正式回填资料已复制，请核对后填写 Etsy" : "演练回填资料已复制");
         } catch {
           this.dialogForm(
             "复制回填资料",
