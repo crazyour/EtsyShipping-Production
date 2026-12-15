@@ -432,8 +432,6 @@ export class WorkspaceUI {
     this.dialog.oncancel = null;
     if (this.dialog.open) {
       this.dialog.close();
-      this.modalCleanup?.();
-      this.modalCleanup = null;
       this.releaseImages(this.dialog);
       this.dialog.replaceChildren();
     }
@@ -720,7 +718,7 @@ export class WorkspaceUI {
         return `<article class="proxy-print-product">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(item.title || `商品 ${index + 1}`)}</strong><small>SKU：${esc(item.sku || item.platformSku || "未填写")}</small><dl><div><dt>尺寸</dt><dd>${esc(size)}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div><dt>颜色</dt><dd>${esc(color)}</dd></div>${customization ? `<div class="proxy-print-customization"><dt>定制内容</dt><dd>${esc(customization)}</dd></div>` : ""}</dl></div></article>`;
       }).join("");
       const printActions = order.proxyPrintStatus === "有货"
-        ? `<div class="proxy-print-fulfillment"><div><strong>打印与仓库对接</strong><small>${task ? `${esc(task.id)} · ${esc(task.warehouse)} · ${esc(task.status)}` : "仓库任务尚未生成"}</small></div><div class="proxy-print-order-actions">${shipment?.live ? btn("打印泰嘉官方面单", "print-official", shipment.id, true) : btn("打印演练标签", "print-proxy-label", order.id, true)}${btn("打印拣货单", "print-proxy-picking", order.id)}${task ? btn("打开仓库任务", "open-proxy-task", task.id) : ""}</div></div>`
+        ? `<div class="proxy-print-fulfillment"><div><strong>打印与仓库对接</strong><small>${task ? `${esc(task.id)} · ${esc(task.warehouse)} · ${esc(task.status)}` : "仓库任务尚未生成"}</small></div><div class="proxy-print-order-actions">${shipment?.live ? btn("下载泰嘉面单", "print-official", shipment.id, true) : btn("打印演练标签", "print-proxy-label", order.id, true)}${btn("打印拣货单", "print-proxy-picking", order.id)}${task ? btn("打开仓库任务", "open-proxy-task", task.id) : ""}</div></div>`
         : "";
       return `<article class="proxy-print-order" data-order="${esc(order.id)}"><header><div><strong>${esc(order.externalId || order.number)}</strong><span>${esc(order.recipient)} · ${esc(order.store)}</span><small>${esc(order.craftCategory)} · ${esc(order.country)}${order.deadline ? ` · ${esc(order.deadline)} 前发货` : ""}</small>${order.proxyPrintStatus === "缺货" && order.proxyPrintShortages?.length ? `<small class="proxy-stock-reason">${esc(order.proxyPrintShortages.join("；"))}</small>` : ""}</div><div class="proxy-print-order-actions">${proxyPrintTypeTag(type)}${stockTag(order.proxyPrintStatus)}${tag(order.status)}${toggle}${btn("查看详情", "order", order.id)}</div></header><div class="proxy-print-products">${products}</div>${printActions}</article>`;
     }).join("")}</div>`;
@@ -972,7 +970,7 @@ export class WorkspaceUI {
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
       ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品及数量</label>' : ""}
-      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking || shipment.live?.corpBillid || "待生成追踪号")}（${shipment.live ? "正式物流单" : "演练物流单"}）` : "尚未选择物流与发货仓库"}</p>${shipment?.live ? btn("获取并打开泰嘉面单", "print-official", shipment.id) + btn("撤销泰嘉并退回待选择物流", "cancel-live-shipment", shipment.id) : ""}</section>
+      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking || shipment.live?.corpBillid || "待生成追踪号")}（${shipment.live ? "正式物流单" : "演练物流单"}）` : "尚未选择物流与发货仓库"}</p>${shipment?.live ? btn("下载泰嘉面单", "print-official", shipment.id) + btn("撤销泰嘉并退回待选择物流", "cancel-live-shipment", shipment.id) : ""}</section>
       <section class="order-detail-section"><h3>礼品留言</h3><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p></section>
       <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? "<p>礼品订单</p>" : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
       <details class="order-extra"><summary>处理记录</summary>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}</details>`,
@@ -1163,7 +1161,7 @@ export class WorkspaceUI {
         ? table(["业务单号", "泰嘉公司单号", "订单状态", "操作"], submitted.map(({ order, shipment }) =>
           "<tr><td>" + esc(order.number) + "</td><td>" + esc(shipment.live.corpBillid) +
           "</td><td>" + tag(order.status) + "</td><td><div class=\"row-actions\">" +
-          btn("查看订单", "order", order.id) + btn("打开官方面单", "print-official", shipment.id) +
+          btn("查看订单", "order", order.id) + btn("下载泰嘉面单", "print-official", shipment.id) +
           btn("撤销泰嘉并退回", "cancel-live-shipment", shipment.id) +
           "</div></td></tr>"))
         : empty("暂无已提交泰嘉的订单", "成功提交后可在这里查看订单与面单。")) +
@@ -1232,39 +1230,28 @@ export class WorkspaceUI {
           output.className = "carrier-raw-response";
           output.textContent = typeof result.carrierResponse === "string"
             ? result.carrierResponse : "本次未再次请求泰嘉；该订单已创建。";
-          const note = document.createElement("p");
-          note.className = "notice";
-          note.textContent = "正在向泰嘉获取面单…";
           const printButton = document.createElement("button");
           printButton.type = "button";
           printButton.className = "action-button primary";
-          printButton.textContent = "单独查看／下载泰嘉面单";
+          printButton.textContent = "下载泰嘉面单";
           printButton.addEventListener("click", async () => {
-            try { await this.action("print-official", result.shipmentId); }
+            printButton.disabled = true;
+            printButton.textContent = "正在下载…";
+            try { await this.downloadOfficialLabel(result.shipmentId); }
             catch (error) {
               form.querySelector(".carrier-label-response")?.remove();
               const detail = document.createElement("pre");
               detail.className = "carrier-raw-response carrier-label-response";
               detail.textContent = error.carrierResponse || error.message;
               printButton.after(detail);
+            } finally {
+              printButton.disabled = false;
+              printButton.textContent = "下载泰嘉面单";
             }
           });
-          form.querySelector(".dialog-body").replaceChildren(heading, output, note, printButton);
+          form.querySelector(".dialog-body").replaceChildren(heading, output, printButton);
           form.dataset.keepOpen = "true";
           form.querySelector('[type="submit"]').hidden = true;
-          try {
-            const blob = await this.fetchOfficialLabel(result.shipmentId);
-            if (form.isConnected) {
-              this.attachOfficialLabel(printButton, blob, result.shipmentId);
-              note.textContent = "泰嘉面单已返回，可在下方预览或下载。";
-            }
-          } catch (error) {
-            note.textContent = "订单已创建，但面单暂未返回。可稍后点击按钮重试。";
-            const detail = document.createElement("pre");
-            detail.className = "carrier-raw-response carrier-label-response";
-            detail.textContent = error.carrierResponse || error.message;
-            printButton.after(detail);
-          }
           try {
             await this.store.refresh();
             this.page = "orders";
@@ -1398,7 +1385,7 @@ export class WorkspaceUI {
       (t
         ? this.panel(
             "当前任务详情",
-            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? "从泰嘉正式接口获取原面单。" : "演练物流单无官方面单文件。"}</p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? btn("打开官方面单", "print-official", t.shipmentId) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
+            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? "从泰嘉正式接口获取原面单。" : "演练物流单无官方面单文件。"}</p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? btn("下载泰嘉面单", "print-official", t.shipmentId) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${this.data.shipments.find((row) => row.id === t.shipmentId)?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
           )
         : "")
     );
@@ -1565,7 +1552,7 @@ export class WorkspaceUI {
     if (!s) return;
     this.dialogForm(
       "物流详情 · " + s.tracking,
-      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd>${s.live ? `<dt>泰嘉公司单号</dt><dd>${esc(s.live.corpBillid)}</dd><dt>追踪号</dt><dd>${esc(s.tracking || "泰嘉尚未生成")}</dd>` : ""}</dl>${s.live?.customerNumber ? `<p class="muted">泰嘉客户订单号：${esc(s.live.customerNumber)}</p>` : ""}${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${s.live ? `${btn("从泰嘉刷新追踪号", "refresh-live-tracking", id)}${btn("打开官方面单", "print-official", id)}${btn("撤销泰嘉并退回待选择物流", "cancel-live-shipment", id)}` : btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">${s.live ? "本单已向泰嘉正式提交。追踪号尚未生成时，请勿填写到 Etsy；如需撤销，请使用本页按钮先请求泰嘉删除，再退回待选择物流。" : "本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。"}</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
+      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd>${s.live ? `<dt>泰嘉公司单号</dt><dd>${esc(s.live.corpBillid)}</dd><dt>追踪号</dt><dd>${esc(s.tracking || "泰嘉尚未生成")}</dd>` : ""}</dl>${s.live?.customerNumber ? `<p class="muted">泰嘉客户订单号：${esc(s.live.customerNumber)}</p>` : ""}${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${btn("人工同步 / 处理异常", "tracking-event", id)}${s.live ? `${btn("从泰嘉刷新追踪号", "refresh-live-tracking", id)}${btn("下载泰嘉面单", "print-official", id)}${btn("撤销泰嘉并退回待选择物流", "cancel-live-shipment", id)}` : btn("取消演练物流单", "cancel-shipment", id)}</div><p class="notice">${s.live ? "本单已向泰嘉正式提交。追踪号尚未生成时，请勿填写到 Etsy；如需撤销，请使用本页按钮先请求泰嘉删除，再退回待选择物流。" : "本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。"}</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
       null,
       "",
       true,
@@ -1953,21 +1940,16 @@ export class WorkspaceUI {
     }
     return response.blob();
   }
-  attachOfficialLabel(after, blob, id) {
-    if (!after?.isConnected) return;
+  async downloadOfficialLabel(id) {
+    const blob = await this.fetchOfficialLabel(id);
     const url = URL.createObjectURL(blob);
-    const previousCleanup = this.modalCleanup;
-    this.modalCleanup = () => { URL.revokeObjectURL(url); previousCleanup?.(); };
-    const downloadLink = document.createElement("a");
-    downloadLink.className = "action-button official-label-download";
-    downloadLink.href = url;
-    downloadLink.download = `泰嘉面单-${id}.${blob.type === "image/png" ? "png" : "pdf"}`;
-    downloadLink.textContent = "下载泰嘉面单";
-    const preview = document.createElement("iframe");
-    preview.className = "official-label-preview";
-    preview.title = "泰嘉官方面单";
-    preview.src = url;
-    after.after(downloadLink, preview);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `泰嘉面单-${id}.${blob.type === "image/png" ? "png" : "pdf"}`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
   async action(action, id, el) {
     if (action === "retry-cloud") return this.connect();
@@ -2170,9 +2152,7 @@ export class WorkspaceUI {
         break;
       case "print-official": {
         try {
-          const blob = await this.fetchOfficialLabel(id);
-          this.dialogForm("泰嘉官方面单", '<p class="notice">面单已获取，可在下方预览或下载。</p>', null, "", true);
-          queueMicrotask(() => this.attachOfficialLabel(this.dialog.querySelector(".dialog-body > .notice"), blob, id));
+          await this.downloadOfficialLabel(id);
         } catch (error) {
           if (typeof error.carrierResponse === "string") {
             this.dialogForm("泰嘉面单接口原始返回",
