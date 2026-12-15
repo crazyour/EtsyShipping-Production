@@ -2238,7 +2238,7 @@ export class WorkspaceUI {
         } catch (error) {
           if (typeof error.carrierResponse === "string") {
             this.dialogForm("泰嘉撤单接口原始返回",
-              `<pre class="carrier-raw-response">${esc(error.carrierResponse)}</pre>`,
+              `<p class="notice">${esc(error.message)}</p><pre class="carrier-raw-response">${esc(error.carrierResponse)}</pre>`,
               null, "", true);
             break;
           }
