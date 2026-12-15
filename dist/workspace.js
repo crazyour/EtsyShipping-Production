@@ -970,7 +970,7 @@ export class WorkspaceUI {
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
       ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品及数量</label>' : ""}
-      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking || shipment.live?.corpBillid || "待生成追踪号")}（${shipment.live ? "正式物流单" : "演练物流单"}）` : "尚未选择物流与发货仓库"}</p></section>
+      <section class="order-detail-section"><h3>物流信息</h3><p>${shipment ? `${esc(shipment.warehouse)} · ${esc(shipment.provider)} · ${esc(shipment.tracking || shipment.live?.corpBillid || "待生成追踪号")}（${shipment.live ? "正式物流单" : "演练物流单"}）` : "尚未选择物流与发货仓库"}</p>${shipment?.live ? btn("获取并打开泰嘉面单", "print-official", shipment.id) : ""}</section>
       <section class="order-detail-section"><h3>礼品留言</h3><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p></section>
       <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? "<p>礼品订单</p>" : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
       <details class="order-extra"><summary>处理记录</summary>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}</details>`,
@@ -1216,9 +1216,47 @@ export class WorkspaceUI {
           output.className = "carrier-raw-response";
           output.textContent = typeof result.carrierResponse === "string"
             ? result.carrierResponse : "本次未再次请求泰嘉；该订单已创建。";
-          form.querySelector(".dialog-body").replaceChildren(heading, output);
+          const note = document.createElement("p");
+          note.className = "notice";
+          note.textContent = "正在向泰嘉获取面单…";
+          const printButton = document.createElement("button");
+          printButton.type = "button";
+          printButton.className = "action-button primary";
+          printButton.textContent = "单独打开泰嘉面单";
+          printButton.addEventListener("click", async () => {
+            try { await this.action("print-official", result.shipmentId); }
+            catch (error) {
+              form.querySelector(".carrier-label-response")?.remove();
+              const detail = document.createElement("pre");
+              detail.className = "carrier-raw-response carrier-label-response";
+              detail.textContent = error.carrierResponse || error.message;
+              printButton.after(detail);
+            }
+          });
+          form.querySelector(".dialog-body").replaceChildren(heading, output, note, printButton);
           form.dataset.keepOpen = "true";
           form.querySelector('[type="submit"]').hidden = true;
+          try {
+            const blob = await this.fetchOfficialLabel(result.shipmentId);
+            const url = URL.createObjectURL(blob);
+            if (!form.isConnected) URL.revokeObjectURL(url);
+            else {
+              const previousCleanup = this.modalCleanup;
+              this.modalCleanup = () => { URL.revokeObjectURL(url); previousCleanup?.(); };
+              const preview = document.createElement("iframe");
+              preview.className = "official-label-preview";
+              preview.title = "泰嘉官方面单";
+              preview.src = url;
+              note.textContent = "泰嘉面单已返回，可在下方预览或单独打开打印。";
+              printButton.after(preview);
+            }
+          } catch (error) {
+            note.textContent = "订单已创建，但面单暂未返回。可稍后点击按钮重试。";
+            const detail = document.createElement("pre");
+            detail.className = "carrier-raw-response carrier-label-response";
+            detail.textContent = error.carrierResponse || error.message;
+            printButton.after(detail);
+          }
           try { await this.store.refresh(); this.render(); }
           catch { this.toast("订单已提交，请稍后刷新列表核对。"); }
           return;
@@ -1884,6 +1922,19 @@ export class WorkspaceUI {
       "验证并导入",
     );
   }
+  async fetchOfficialLabel(id) {
+    const response = await fetch(`/api/live-shipment?label=${encodeURIComponent(id)}`, {
+      headers: { "x-admin-action": "1" }, credentials: "same-origin",
+    });
+    if (!response.ok) {
+      let result;
+      try { result = await response.json(); } catch { result = {}; }
+      const error = new Error(result.error || "官方面单暂不可用。");
+      error.carrierResponse = result.carrierResponse;
+      throw error;
+    }
+    return response.blob();
+  }
   async action(action, id, el) {
     if (action === "retry-cloud") return this.connect();
     if (!this.ready) throw new Error("共享订单尚未加载，请稍后重试。");
@@ -2088,14 +2139,7 @@ export class WorkspaceUI {
         if (!tab) throw new Error("浏览器阻止了面单窗口，请允许本站打开新窗口。");
         tab.opener = null;
         try {
-          const response = await fetch(`/api/live-shipment?label=${encodeURIComponent(id)}`, {
-            headers: { "x-admin-action": "1" }, credentials: "same-origin",
-          });
-          if (!response.ok) {
-            const result = await response.json();
-            throw new Error(result.error || "官方面单暂不可用。");
-          }
-          const url = URL.createObjectURL(await response.blob());
+          const url = URL.createObjectURL(await this.fetchOfficialLabel(id));
           tab.location.href = url;
           setTimeout(() => URL.revokeObjectURL(url), 120_000);
         } catch (error) {
