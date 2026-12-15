@@ -1090,6 +1090,9 @@ export class WorkspaceStore {
     };
   }
   createShipment(orderId, values) {
+    return this._createShipment(orderId, values, false);
+  }
+  _createShipment(orderId, values, live) {
     return this.commit("创建演练物流单", orderId, (d) => {
       const o = d.orders.find((o) => o.id === orderId);
       const p = d.presets.find((p) => p.id === values.preset && p.enabled);
@@ -1098,23 +1101,24 @@ export class WorkspaceStore {
       );
       if (!o || o.status !== "待选物流") throw new Error("请先完成订单复核。");
       if (!p) throw new Error("请选择已启用的物流方案。");
-      if (!d.warehouses.some((w) => w.name === values.warehouse && w.enabled))
+      if (!live && !d.warehouses.some((w) => w.name === values.warehouse && w.enabled))
         throw new Error("请选择已启用的发货仓库。");
-      if (!customsCategory)
+      if (!live && !customsCategory)
         throw new Error("请选择已启用的报关品类；请先到业务设置维护海关编码和欧盟代码。");
       const weight = Number(values.weight);
-      if (!Number.isFinite(weight) || weight <= 0)
+      if (!live && (!Number.isFinite(weight) || weight <= 0))
         throw new Error("包裹重量必须大于零。");
-      if (
+      if (!live && (
         !Number.isFinite(Number(values.fee || 0)) ||
         Number(values.fee || 0) < 0
-      )
+      ))
         throw new Error("运费不能小于零。");
-      if (p.weightLimit && weight > Number(p.weightLimit))
+      if (!live && p.weightLimit && weight > Number(p.weightLimit))
         throw new Error("包裹重量超过当前渠道上限。");
       const vatTaxId = String(values.vatTaxId || "").trim();
-      if (vatTaxId.length > 500) throw new Error("VAT / 税号不能超过 500 个字符。");
+      if (!live && vatTaxId.length > 500) throw new Error("VAT / 税号不能超过 500 个字符。");
       if (
+        !live &&
         p.countries &&
         !p.countries
           .toUpperCase()
@@ -1139,12 +1143,12 @@ export class WorkspaceStore {
           copies: p.labelCopies,
           template: p.labelTemplate || "",
         },
-        warehouse: values.warehouse,
-        weight,
+        warehouse: String(values.warehouse || ""),
+        weight: Number.isFinite(weight) ? weight : 0,
         fee: Number(values.fee) || 0,
         vatTaxId,
-        customsCategoryId: customsCategory.id,
-        customsDeclaration: {
+        customsCategoryId: customsCategory?.id || "",
+        ...(customsCategory ? { customsDeclaration: {
           name: customsCategory.name,
           englishName: customsCategory.englishName,
           hsCode: customsCategory.hsCode,
@@ -1156,7 +1160,7 @@ export class WorkspaceStore {
           euMPid: customsCategory.euMPid || "",
           euNsPid: customsCategory.euNsPid || "",
           euSPid: customsCategory.euSPid || "",
-        },
+        } } : {}),
         tracking: uid("DEMO"),
         status: "待交运",
         createdAt: now(),
@@ -1173,7 +1177,7 @@ export class WorkspaceStore {
         id: uid("WH"),
         orderId,
         shipmentId: shipment.id,
-        warehouse: values.warehouse,
+        warehouse: String(values.warehouse || ""),
         status: "待领取",
         owner: "",
         weight: 0,
@@ -1198,7 +1202,7 @@ export class WorkspaceStore {
     if (!live || !/^[\w-]{1,100}$/.test(String(live.corpBillid || "")) ||
         typeof live.tracking !== "string" || live.tracking.length > 100)
       throw new Error("泰嘉返回的正式订单号无效。");
-    const result = this.createShipment(orderId, values);
+    const result = this._createShipment(orderId, values, true);
     const shipment = this.data.shipments.find((row) => row.id === result.shipmentId);
     shipment.tracking = live.tracking;
     shipment.live = { provider: "takesend", corpBillid: live.corpBillid, customerNumber: live.customerNumber };

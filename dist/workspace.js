@@ -1187,7 +1187,7 @@ export class WorkspaceUI {
       "发货草稿 · " + o.number,
       `<p class="notice" id="shipmentModeNotice">请选择物流公司。</p>
       <section class="shipping-review-section" aria-labelledby="shippingProductReview"><h3 id="shippingProductReview">商品、规格与定制内容（打单前核对）</h3>${this.shippingProducts(o)}</section>
-      ${!customsCategories.length ? '<p class="notice" role="alert">还没有可用的报关品类。请先到“业务设置 → 报关品类”维护海关编码和欧盟代码。</p>' : ""}
+      ${!customsCategories.length ? '<p class="notice" id="customsMissingNotice" role="alert">还没有可用的报关品类。请先到“业务设置 → 报关品类”维护海关编码和欧盟代码。</p>' : ""}
       ${fields([
         field("provider", "物流公司", "select", { options: [["", "请选择物流公司"], ...providers], required: true }),
         field("preset", "物流产品 / 方案", "select", { options: [["", "请先选择物流公司"]], required: true }),
@@ -1198,7 +1198,7 @@ export class WorkspaceUI {
         field("vatTaxId", "VAT / 税号"),
       ], { weight: 100, fee: 0, customsCategoryId: initialCustoms, vatTaxId: o.taxId || "" })}
       <section class="customs-profile-preview" id="customsCategoryPreview" aria-live="polite"></section>
-      <label class="check-label"><input type="checkbox" required>已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则</label>`,
+      <label class="check-label"><input type="checkbox" required><span id="shipmentReviewText">已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则</span></label>`,
       async (v) => {
         const selected = enabledPresets.find((preset) => preset.id === v.preset);
         if (!selected || presetProviderName(selected) !== v.provider) throw new Error("请先选择物流公司，再选择该公司的物流产品。");
@@ -1244,6 +1244,28 @@ export class WorkspaceUI {
             : isJiehangProvider(provider.value) ? "待确认杰航接口" : "创建演练物流单";
           submit.disabled = isJiehangProvider(provider.value);
         }
+        const takesend = provider.value === "泰嘉物流";
+        const reviewText = form.querySelector("#shipmentReviewText");
+        if (reviewText) reviewText.textContent = takesend
+          ? "我确认向泰嘉提交当前订单，接口可能创建真实物流单"
+          : "已核对目的国、商品 SKU、数量、定制内容、报关品类及库存扣减规则";
+        for (const key of ["warehouse", "weight", "customsCategoryId"]) {
+          const input = form.querySelector(`#field-${key}`);
+          if (input) {
+            input.required = !takesend;
+            const marker = input.closest(".form-field")?.querySelector("label span");
+            if (marker) marker.hidden = takesend;
+          }
+        }
+        for (const key of ["weight", "fee"]) {
+          const input = form.querySelector(`#field-${key}`);
+          if (input) {
+            if (takesend) input.removeAttribute("min");
+            else input.min = key === "weight" ? "1" : "0";
+          }
+        }
+        const customsMissingNotice = form.querySelector("#customsMissingNotice");
+        if (customsMissingNotice) customsMissingNotice.hidden = takesend;
         preset.disabled = !provider.value;
         preset.innerHTML = options([
           ["", provider.value ? "请选择物流产品 / 方案" : "请先选择物流公司"],
