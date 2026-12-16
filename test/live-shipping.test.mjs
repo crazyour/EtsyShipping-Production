@@ -4,13 +4,17 @@ import { sharedFixture, exampleOrder } from "./shared-fixture.mjs";
 import { emptyWorkspace } from "../dist/workspace-sharing.js";
 import { workspacePrefix } from "../lib/shared-workspace.mjs";
 import { createLogisticsConfigService } from "../lib/logistics-config.mjs";
-import { createLiveShippingService } from "../lib/live-shipping.mjs";
+import { createLiveShippingService, RELEASE_SUBMISSION } from "../lib/live-shipping.mjs";
 import { prepareTakesendOrder, parseTakesendCreated, parseTakesendDeleted, parseTakesendLabel, parseTakesendTracking,
   takesendCustomerNumber, takesendOrderReference } from "../lib/takesend-webcorder.mjs";
 
 function fixture(fetcher) {
   const base = sharedFixture();
   const run = async ([command, ...args] = []) => {
+    if (command === "EVAL" && args[0] === RELEASE_SUBMISSION) {
+      if (base.values.get(args[2]) === args[3]) base.values.delete(args[2]);
+      return 1;
+    }
     if (command === "SET") {
       if (args[2] === "NX" && base.values.has(args[0])) return null;
       base.values.set(args[0], args[1]);
@@ -495,4 +499,155 @@ test("泰嘉未确认删除时不退回真实订单", async () => {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
   }
+});
+
+async function carrierFixture(t, provider, respond) {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 27).toString("base64");
+  t.after(() => {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  });
+  const calls = [];
+  const f = fixture(async (url, options) => {
+    const target = new URL(url);
+    const call = { target, method: target.searchParams.get("method"), options, payload: options.body && JSON.parse(options.body) };
+    calls.push(call);
+    const result = await respond(call);
+    return result instanceof Response ? result : Response.json(result);
+  });
+  const credentials = provider === "fourpx" ? { appKey: "APP-KEY", appSecret: "APP-SECRET", accessToken: "oauth+a/b" }
+    : { clientId: "CUSTOMER-ID", token: "JH-SECRET" };
+  await createLogisticsConfigService(f.run).save(provider, credentials, "admin");
+  const preset = f.data.presets.find((p) => p.id === f.shipmentValues.preset);
+  preset.providerName = provider === "fourpx" ? "递四方 4PX" : "杰航国际";
+  preset.channel = provider === "fourpx" ? "QC" : "JH001";
+  f.data.orders[0].quantity = 2;
+  f.data.orders[0].items = [{ sku: "BM-01", quantity: 2, title: "Brass bookmark" }];
+  f.values.set(workspacePrefix() + ":data", JSON.stringify(f.data));
+  const values = { ...f.shipmentValues, weight: 200, vatTaxId: "IM1234567890", ...(provider === "fourpx" ? {
+    dutyType: "F", deliveryType: "2", domesticReturn: "U", overseasReturn: "Y", battery: "N" } : {}) };
+  return { ...f, calls, body: { orderId: "ORD-LIVE", provider, values },
+    snapshot: () => JSON.parse(f.values.get(workspacePrefix() + ":data")) };
+}
+
+test("递四方按 1.1.0 签名提交，查询换号、打印并撤销，重下生成新参考号", async (t) => {
+  const { createHash } = await import("node:crypto");
+  let ref, cancelled = false;
+  const f = await carrierFixture(t, "fourpx", ({ method, payload }) => {
+    switch (method) {
+      case "ds.xms.logistics_product.getlist": return { result: "1", data: [{ logistics_product_code: "QC", logistics_product_name_cn: "普货" }] };
+      case "ds.xms.order.create":
+        ref = payload.ref_no;
+        return { result: "1", data: { ds_consignment_no: cancelled ? "DS002" : "DS001", ref_no: ref, "4px_tracking_no": "4PX001" } };
+      case "ds.xms.order.get": return { result: "1", data: [{ consignment_info: { ds_consignment_no: "DS001", ref_no: ref, logistics_channel_no: "FINAL01" } }] };
+      case "ds.xms.label.get": return { result: "1", data: { label_url_info: { logistics_label: "http://fpx-xms-oss.oss-cn-shenzhen.aliyuncs.com/order.pdf" } } };
+      case "ds.xms.order.cancel": cancelled = true; return { result: "1", errors: null, data: null };
+      default: return new Response("%PDF-1.4\nfixture");
+    }
+  });
+  assert.deepEqual(await f.service.channels("fourpx"), { channels: [{ code: "QC", name: "普货" }] });
+  const { shipmentId } = await f.service.create(f.body, "admin");
+  const original = ref;
+  const { target, payload, options } = f.calls[1];
+  assert.equal(target.origin + target.pathname, "https://open.4px.com/router/api/service");
+  const params = target.searchParams;
+  assert.equal(params.get("access_token"), "oauth+a/b");
+  assert.equal(params.get("v"), "1.1.0");
+  const prefix = "app_keyAPP-KEYformatjsonmethodds.xms.order.createtimestamp" + params.get("timestamp") + "v1.1.0";
+  assert.equal(params.get("sign"), createHash("md5").update(prefix + options.body + "APP-SECRET").digest("hex"));
+  assert.equal(payload.logistics_service_info.logistics_product_code, "QC");
+  assert.equal(payload.sender.country, "CN");
+  assert.equal(payload.recipient_info.country, "US");
+  assert.equal(payload.ioss_no, "IM1234567890");
+  assert.equal(payload.parcel_list[0].weight, 200);
+  assert.equal(payload.parcel_list[0].parcel_value, 24);
+  assert.equal(payload.parcel_list[0].declare_product_info[0].declare_product_code_qty, 2);
+  assert.equal(f.snapshot().shipments[0].live.provider, "fourpx");
+  assert.equal(f.snapshot().shipments[0].tracking, "4PX001");
+  assert.equal((await f.service.refreshTracking(shipmentId, "admin")).tracking, "FINAL01");
+  assert.equal((await f.service.label(shipmentId)).type, "application/pdf");
+  assert.equal(f.calls.at(-1).target.protocol, "https:");
+  assert.equal(f.calls.at(-1).options.redirect, "error");
+  await f.service.cancel(shipmentId, "admin");
+  assert.equal(f.calls.at(-1).payload.request_no, "4PX001");
+  assert.equal(f.calls.at(-1).target.searchParams.get("v"), "1.0.0");
+  assert.equal(f.snapshot().orders[0].status, "待选物流");
+  assert.equal(f.snapshot().inventory.find((row) => row.sku === "BM-01").quantity, 100);
+  await f.service.create(f.body, "admin");
+  assert.notEqual(ref, original);
+  assert.match(ref, /-R2$/);
+});
+
+test("杰航按快件 JSON 提交并匹配公司单号，按支持的纸张打印，拒撤不退库存", async (t) => {
+  let rejectCancel = true;
+  const f = await carrierFixture(t, "jiehang", ({ method, payload }) => {
+    if (!method) return new Response("%PDF-1.4\nfixture");
+    const success = (rows) => ({ statusCode: "success", returnDatas: rows });
+    const row = { statusCode: "success", corpBillid: "JH-BILL" };
+    if (method === "searchStartChannel") return success([{ code: "JH001", cnname: "杰航小包" }]);
+    if (method === "createOrder") return success([{ ...row, customerNumber: payload.OrderDatas[0].CustomerNumber }]);
+    if (method === "searchOrderTracknumber") return success([{ ...row, trackNumber: "TRACK01" }]);
+    if (method === "searchPrintPaper") return success([{ paperCode: "A4" }, { paperCode: "LABEL", paperName: "100*150" }]);
+    if (method === "printOrderLabel") return { statusCode: "success", url: "https://xt.jiehang.net/upload/printPdf/JH.pdf" };
+    if (method === "deleteOrder") return success([{ ...row, corpBillid: rejectCancel ? "OTHER" : "JH-BILL" }]);
+  });
+  assert.deepEqual(await f.service.channels("jiehang"), { channels: [{ code: "JH001", name: "杰航小包" }] });
+  const { shipmentId } = await f.service.create(f.body, "admin");
+  const { target, payload } = f.calls[1];
+  assert.equal(target.href, "https://xt.jiehang.net/PostInterfaceService?method=createOrder");
+  assert.deepEqual(payload.Verify, { Clientid: "CUSTOMER-ID", Token: "JH-SECRET" });
+  assert.equal(payload.OrderType, "1");
+  const row = payload.OrderDatas[0];
+  assert.equal(row.ChannelCode, "JH001");
+  assert.equal(row.TotalWeight, "0.200");
+  assert.equal(row.TotalValue, "24.00");
+  assert.equal(row.OrderItems[0].SingleWeight, 0.09);
+  assert.equal(row.Recipient.Addres1, exampleOrder.address);
+  assert.equal(f.snapshot().shipments[0].live.provider, "jiehang");
+  assert.equal((await f.service.refreshTracking(shipmentId, "admin")).tracking, "TRACK01");
+  assert.equal((await f.service.label(shipmentId)).type, "application/pdf");
+  assert.equal(f.calls.at(-2).payload.PrintPaper, "LABEL");
+  await assert.rejects(f.service.cancel(shipmentId, "admin"), /匹配/);
+  assert.equal(f.snapshot().orders[0].status, "仓库处理中");
+  assert.equal(f.snapshot().inventory.find((r) => r.sku === "BM-01").quantity, 98);
+  rejectCancel = false;
+  await f.service.cancel(shipmentId, "admin");
+  assert.equal(f.calls.at(-1).payload.ProcessingType, "2");
+  assert.equal(f.snapshot().tasks[0].status, "已取消");
+  assert.equal(f.snapshot().inventory.find((r) => r.sku === "BM-01").quantity, 100);
+  await assert.rejects(f.service.label(shipmentId), /有效/);
+});
+
+test("物流商与方案不匹配、重复提交或业务失败均不生成新物流单，错误不泄露凭证", async (t) => {
+  const f = await carrierFixture(t, "jiehang", () => ({ statusCode: "success",
+    returnDatas: [{ statusCode: "error", message: "未开通 JH-SECRET", corpBillid: "BAD" }] }));
+  await assert.rejects(f.service.create({ ...f.body, provider: "fourpx" }, "admin"), /变更/);
+  assert.equal(f.calls.length, 0);
+  const results = await Promise.allSettled([f.service.create(f.body, "admin"), f.service.create(f.body, "admin")]);
+  assert.equal(f.calls.length, 1);
+  assert.match(results[0].reason.message, /未开通/);
+  assert.doesNotMatch(results[0].reason.message, /JH-SECRET/);
+  assert.match(results[1].reason.message, /正在提交/);
+  assert.equal(f.snapshot().shipments.length, 0);
+  assert.equal(f.snapshot().orders[0].status, "待选物流");
+  await assert.rejects(createLogisticsConfigService(f.run).save("jiehang", { apiBaseUrl: "https://example.org/" }, "admin"), /正式 API 地址/);
+});
+
+test("递四方拒绝不匹配的跟踪数据、外部面单和未确认撤单", async (t) => {
+  const f = await carrierFixture(t, "fourpx", ({ method }) => {
+    if (method === "ds.xms.order.create") return { result: "1", data: { ds_consignment_no: "DS001" } };
+    if (method === "ds.xms.order.get") return { result: "1", data: [{ consignment_info: { ds_consignment_no: "OTHER", logistics_channel_no: "WRONG" } }] };
+    if (method === "ds.xms.label.get") return { result: "1", data: { label_url_info: { logistics_label: "https://example.org/test.pdf" } } };
+    return { result: "0", errors: [{ error_msg: "已入库" }] };
+  });
+  await assert.rejects(f.service.create({ ...f.body, values: { ...f.body.values, battery: "Y" } }, "admin"), /电池类型/);
+  assert.equal(f.calls.length, 0);
+  const { shipmentId } = await f.service.create(f.body, "admin");
+  await assert.rejects(f.service.refreshTracking(shipmentId, "admin"), /未返回匹配/);
+  await assert.rejects(f.service.label(shipmentId), /可信/);
+  await assert.rejects(f.service.cancel(shipmentId, "admin"), /已入库/);
+  assert.equal(f.calls.length, 4);
+  assert.equal(f.snapshot().shipments[0].status, "待交运");
+  assert.equal(f.snapshot().shipments[0].tracking, "");
 });

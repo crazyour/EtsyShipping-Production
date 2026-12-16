@@ -1,3 +1,4 @@
+import { liveProvider, liveNames, liveName, presetProviderName } from "./live-providers.js";
 export const STORAGE_KEY = "etsyshipping.workspace.v1";
 export function orderFileIds(order) {
   return [...new Set([
@@ -130,7 +131,7 @@ export const FOURPX_PRESETS = [
   countries: "",
   weightLimit: "",
   paper: "100×150mm",
-  notes: "递四方渠道代码；正式下单前需确认账号渠道权限并接通 4PX API。",
+  notes: "递四方直发产品，正式下单前请确认账号的产品权限。",
   enabled: true,
 }));
 export const TAKESEND_PRESETS = [
@@ -293,6 +294,9 @@ export const catalogs = {
       field("code", "仓库代码", "text", { required: true }),
       field("name", "仓库名称", "text", { required: true }),
       field("sender", "发件人", "text", { required: true }),
+      field("company", "发件公司"),
+      field("state", "州 / 省"),
+      field("email", "发件邮箱", "email"),
       field("phone", "联系电话"),
       field("country", "国家代码"),
       field("city", "城市"),
@@ -1199,27 +1203,32 @@ export class WorkspaceStore {
     });
   }
   recordLiveShipment(orderId, values, live) {
-    if (!live || !/^[\w-]{1,100}$/.test(String(live.corpBillid || "")) ||
+    const preset = this.data.presets.find((p) => p.id === values.preset && p.enabled);
+    if (!live?.provider || liveProvider(presetProviderName(preset)) !== live.provider)
+      throw new Error("正式物流商与所选方案不一致，请核对下单结果。");
+    const name = liveNames[live.provider];
+    if (!/^[\w-]{1,100}$/.test(String(live.corpBillid || "")) ||
         typeof live.tracking !== "string" || live.tracking.length > 100)
-      throw new Error("泰嘉返回的正式订单号无效。");
+      throw new Error(name + "返回的正式订单号无效。");
     const result = this._createShipment(orderId, values, true);
     const shipment = this.data.shipments.find((row) => row.id === result.shipmentId);
     shipment.tracking = live.tracking;
-    shipment.live = { provider: "takesend", corpBillid: live.corpBillid, customerNumber: live.customerNumber };
-    shipment.events = [{ at: now(), text: "已向泰嘉正式提交订单", location: values.warehouse }];
-    this.data.audit[0].action = "创建泰嘉正式物流单";
+    shipment.live = { provider: live.provider, corpBillid: live.corpBillid, customerNumber: live.customerNumber,
+      ...(live.fourpxTracking ? { fourpxTracking: live.fourpxTracking } : {}) };
+    shipment.events = [{ at: now(), text: `已向${name}正式提交订单`, location: values.warehouse }];
+    this.data.audit[0].action = `创建${name}正式物流单`;
     this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data));
     return { ...result, corpBillid: live.corpBillid, tracking: live.tracking };
   }
   updateLiveTracking(shipmentId, tracking) {
     if (typeof tracking !== "string" || !tracking.trim() || tracking.length > 100)
       throw new Error("物流商追踪号无效。");
-    return this.commit("同步泰嘉追踪号", shipmentId, (data) => {
-      const shipment = data.shipments.find((row) => row.id === shipmentId && row.live?.provider === "takesend");
-      if (!shipment) throw new Error("未找到泰嘉正式物流单。");
+    return this.commit("同步物流商追踪号", shipmentId, (data) => {
+      const shipment = data.shipments.find((row) => row.id === shipmentId && Object.hasOwn(liveNames, row.live?.provider));
+      if (!shipment || shipment.status === "已取消") throw new Error("未找到有效的正式物流单。");
       if (shipment.tracking === tracking) return tracking;
       shipment.tracking = tracking;
-      shipment.events.unshift({ at: now(), text: `泰嘉追踪号已更新：${tracking}`, location: shipment.warehouse });
+      shipment.events.unshift({ at: now(), text: `${liveName(shipment)}追踪号已更新：${tracking}`, location: shipment.warehouse });
       return tracking;
     });
   }
@@ -1300,17 +1309,17 @@ export class WorkspaceStore {
     );
   }
   cancelLiveShipment(id, corpBillid, reason) {
-    return this.commit("撤销泰嘉正式物流单", id, (d) => {
-      const s = d.shipments.find((row) => row.id === id && row.live?.provider === "takesend");
+    return this.commit("撤销正式物流单", id, (d) => {
+      const s = d.shipments.find((row) => row.id === id && Object.hasOwn(liveNames, row.live?.provider));
       if (!s || s.status === "已取消" || s.live.corpBillid !== corpBillid)
-        throw new Error("泰嘉物流单已变化，请刷新后核对。");
+        throw new Error("正式物流单已变化，请刷新后核对。");
       if (d.tasks.some((task) => task.shipmentId === id && task.status === "已交运"))
         throw new Error("仓库任务已交运，不能直接退回待选择物流。");
       const order = d.orders.find((row) => row.id === s.orderId && !row.archived);
       if (!order || order.status !== "仓库处理中")
         throw new Error("订单状态已变化，请刷新后核对。");
       s.status = "已取消";
-      s.events.unshift({ at: now(), text: `泰嘉已删除公司单号 ${corpBillid}：${reason}`, location: s.warehouse });
+      s.events.unshift({ at: now(), text: `${liveName(s)}已撤销单号 ${corpBillid}：${reason}`, location: s.warehouse });
       d.tasks.filter((task) => task.shipmentId === id).forEach((task) => { task.status = "已取消"; });
       this.restoreInventoryReservation(d, order, id);
       order.status = "待选物流";
@@ -1346,7 +1355,7 @@ export class WorkspaceStore {
         s.status = "运输中";
         s.events.unshift({
           at: now(),
-          text: s.live ? "泰嘉正式包裹已交运" : "演练包裹已交运",
+          text: s.live ? `${liveName(s)}正式包裹已交运` : "演练包裹已交运",
           location: t.warehouse,
         });
         const o = d.orders.find((o) => o.id === t.orderId);

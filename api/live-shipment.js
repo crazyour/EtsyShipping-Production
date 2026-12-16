@@ -31,16 +31,19 @@ export default async function handler(request, response) {
     try { body = typeof raw === "string" ? JSON.parse(raw) : raw; }
     catch { throw fail(400, "正式打单请求 JSON 无效。"); }
     if (!body || Buffer.byteLength(JSON.stringify(body)) > 16_384) throw fail(413, "正式打单请求过大。");
-    const result = body.action === "refreshTracking"
-      ? await service.refreshTracking(body.shipmentId, actor)
-      : body.action === "cancelLive"
-        ? await service.cancel(body.shipmentId, actor)
-        : await service.create(body, actor);
+    let result;
+    switch (body.action) {
+      case "channels": result = await service.channels(body.provider); break;
+      case "refreshTracking": result = await service.refreshTracking(body.shipmentId, actor); break;
+      case "cancelLive": result = await service.cancel(body.shipmentId, actor); break;
+      case undefined: result = await service.create(body, actor); break;
+      default: throw fail(400, "未知的物流操作。");
+    }
     response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" });
     response.end(JSON.stringify(result));
   } catch (error) {
     response.writeHead(error.status || 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" });
-    response.end(JSON.stringify({ error: error.status ? error.message : "正式打单暂不可用，请刷新并核对泰嘉后台。",
+    response.end(JSON.stringify({ error: error.status ? error.message : "正式打单暂不可用，请刷新并核对物流商后台。",
       ...(typeof error.carrierResponse === "string" ? { carrierResponse: error.carrierResponse } : {}) }));
   }
 }

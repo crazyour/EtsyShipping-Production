@@ -815,6 +815,7 @@ tbody tr.selected-row {
   gap: 16px;
   margin: 20px 0;
 }
+.carrier-options,
 .shipping-review-section,
 .customs-profile-preview {
   margin: 20px 0;
@@ -823,6 +824,8 @@ tbody tr.selected-row {
   border-radius: 6px;
   background: var(--canvas);
 }
+.carrier-options { min-width: 0; }
+.carrier-options > legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
 .shipping-review-section > h3,
 .customs-profile-preview > h3 {
   margin: 0 0 12px;
