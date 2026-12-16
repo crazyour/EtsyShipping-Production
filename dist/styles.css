@@ -1729,7 +1729,7 @@ dialog::backdrop {
   }
   #printArea .print-sheet {
     border: 0;
-    padding: 0;
+    padding: 14mm;
   }
   #printArea .table-scroll {
     overflow: visible;
@@ -1759,7 +1759,7 @@ dialog::backdrop {
   #printArea.official-paper-a4-landscape, #printArea .official-paper-a4-landscape { page: takesend-a4-landscape; width: 297mm; height: 210mm; }
   @page {
     size: A4;
-    margin: 14mm;
+    margin: 0;
   }
 }
 @page takesend-square { size: 100mm 100mm; margin: 0; }

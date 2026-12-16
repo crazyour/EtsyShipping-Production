@@ -714,7 +714,7 @@ export class WorkspaceUI {
       const task = this.data.tasks.find((row) => row.orderId === order.id && row.status !== "已取消");
       const shipment = this.data.shipments.find((row) => row.orderId === order.id && row.status !== "已取消");
       const carrierNumbers = shipment?.live
-        ? `<small class="proxy-carrier-numbers">泰嘉公司单号：<strong>${esc(shipment.live.corpBillid)}</strong>　运单号：${esc(shipment.tracking || "待生成")}</small>`
+        ? `<small class="proxy-carrier-numbers">泰嘉公司单号：<strong>${esc(shipment.live.corpBillid)}</strong>　运单号：${esc(shipment.tracking || "待生成")}${shipment.channel === "EU_V" ? "　纸张：E邮宝短（10×10cm）" : ""}</small>`
         : "";
       const toggle = type === "非库存货"
         ? `<button type="button" class="action-button proxy-stock-toggle" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} 标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}">标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}</button>`
