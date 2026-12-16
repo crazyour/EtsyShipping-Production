@@ -51,12 +51,58 @@ test("available proxy-print cards expose item checks and direct print actions", 
   assert.match(html, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="print-proxy-picking"/);
   const live = WorkspaceUI.prototype.proxyPrintOrders.call({
-    query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend" } }],
+    query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend", corpBillid: "TS2612153223349" } }],
       tasks: [{ id: "TASK-1", orderId: order.id, warehouse: "东京仓", status: "待打印" }] },
   }, [order]);
   assert.match(live, /data-action="print-official" data-id="SHP-LIVE"/);
+  assert.match(live, /泰嘉公司单号：[\s\S]*TS2612153223349[\s\S]*运单号：待生成/);
+  assert.match(live, /打印泰嘉面单/);
   assert.doesNotMatch(live, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="open-proxy-task"/);
+  const missing = WorkspaceUI.prototype.proxyPrintOrders.call({
+    query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend", corpBillid: "TS2612153223349" } }], tasks: [] },
+  }, [{ ...order, proxyPrintStatus: "缺货" }]);
+  assert.match(missing, /data-action="print-official" data-id="SHP-LIVE"/);
+});
+
+test("泰嘉打印按钮取得官方文件后直接唤起浏览器打印", async () => {
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  let printed = 0, released = 0, sheet;
+  const classes = new Set();
+  const area = {
+    classList: { add(...names) { names.forEach((name) => classes.add(name)); }, remove(...names) { names.forEach((name) => classes.delete(name)); } },
+    replaceChildren() { sheet = undefined; },
+    append(value) { sheet = value; },
+  };
+  const image = { naturalWidth: 100, naturalHeight: 100, async decode() {} };
+  globalThis.document = {
+    querySelector(selector) { assert.equal(selector, "#printArea"); return area; },
+    createElement(name) {
+      if (name === "img") return image;
+      assert.equal(name, "section");
+      return { append(value) { assert.equal(value, image); } };
+    },
+  };
+  globalThis.window = { print() { printed++; assert.equal(sheet.className, "official-label-page official-paper-square"); } };
+  URL.createObjectURL = () => "blob:official-label";
+  URL.revokeObjectURL = () => { released++; };
+  try {
+    await WorkspaceUI.prototype.printOfficialLabel.call({
+      fetchOfficialLabel: async () => new Blob(["PNG"], { type: "image/png" }),
+      officialPaperClass: WorkspaceUI.prototype.officialPaperClass,
+    }, "SHP-LIVE");
+    assert.equal(printed, 1);
+    assert.equal(released, 1);
+    assert.equal(classes.size, 0);
+  } finally {
+    globalThis.document = originalDocument;
+    globalThis.window = originalWindow;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
 });
 
 test("已向泰嘉下单的订单仍列在物流选择页的已提交列表中", () => {

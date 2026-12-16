@@ -4,13 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prestart": "node scripts/copy-pdfjs.mjs",
     "start": "node server.mjs",
-    "build": "npm run check && npm test",
+    "build": "npm run check && node scripts/copy-pdfjs.mjs && npm test",
     "check": "node scripts/check.mjs",
     "test": "node --test test/*.test.mjs",
     "test:python": "python3 -m unittest discover -s test -p \"test_*.py\""
   },
   "engines": {
     "node": ">=22.16"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
   }
 }

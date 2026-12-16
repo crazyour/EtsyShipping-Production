@@ -1747,8 +1747,23 @@ dialog::backdrop {
   #printArea .picking-image { width: 72mm; max-width: 100%; height: 72mm; }
   #printArea .picking-details h3 { font-size: 14pt; }
   #printArea .picking-details dl > div { grid-template-columns: 24mm minmax(0, 1fr); gap: 3mm; padding: 2.5mm 0; font-size: 10pt; }
+  #printArea.official-label-print { padding: 0; margin: 0; }
+  #printArea .official-label-page { display: block; overflow: hidden; break-after: page; }
+  #printArea .official-label-page:last-child { break-after: auto; }
+  #printArea .official-label-page canvas,
+  #printArea .official-label-page img { display: block; width: 100%; height: 100%; }
+  #printArea.official-paper-square, #printArea .official-paper-square { page: takesend-square; width: 100mm; height: 100mm; }
+  #printArea.official-paper-tall, #printArea .official-paper-tall { page: takesend-tall; width: 100mm; height: 150mm; }
+  #printArea.official-paper-wide, #printArea .official-paper-wide { page: takesend-wide; width: 150mm; height: 100mm; }
+  #printArea.official-paper-a4, #printArea .official-paper-a4 { page: takesend-a4; width: 210mm; height: 297mm; }
+  #printArea.official-paper-a4-landscape, #printArea .official-paper-a4-landscape { page: takesend-a4-landscape; width: 297mm; height: 210mm; }
   @page {
     size: A4;
     margin: 14mm;
   }
 }
+@page takesend-square { size: 100mm 100mm; margin: 0; }
+@page takesend-tall { size: 100mm 150mm; margin: 0; }
+@page takesend-wide { size: 150mm 100mm; margin: 0; }
+@page takesend-a4 { size: A4; margin: 0; }
+@page takesend-a4-landscape { size: A4 landscape; margin: 0; }
