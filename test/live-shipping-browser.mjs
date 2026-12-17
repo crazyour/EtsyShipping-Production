@@ -27,12 +27,14 @@ try {
   const labelPage = await context.newPage();
   await labelPage.setContent("<h1>Test label</h1><p>TS-TEST</p>");
   const pdf = await labelPage.pdf({ width: "100mm", height: "100mm" });
+  const tallPdf = await labelPage.pdf({ width: "100mm", height: "150mm" });
   await labelPage.close();
   let labels = 0, customShipment, customQueries = 0;
   await context.route("**/api/live-shipment?label=*", (route) => {
     labels++;
-    if (customShipment && route.request().url().endsWith("=" + customShipment))
-      return route.fulfill({ contentType: "application/pdf", body: pdf });
+    if (customShipment && new URL(route.request().url()).searchParams.get("label") === customShipment)
+      return route.fulfill({ contentType: "application/pdf", body:
+        new URL(route.request().url()).searchParams.get("paper") === "100-100" ? pdf : tallPdf });
     return route.fulfill({ contentType: "image/png", body: Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
@@ -74,7 +76,8 @@ try {
     window.printCount = 0;
     window.print = () => {
       window.printCount++;
-      window.printedCanvas = document.querySelector("#printArea .official-paper-square canvas")?.width;
+      window.printedCanvas = document.querySelector("#printArea .official-label-page canvas")?.width;
+      window.printedPaper = document.querySelector("#printArea .official-label-page")?.className;
     };
   });
   page.setDefaultTimeout(5500);
@@ -166,6 +169,17 @@ try {
   await compact.getByRole("button", { name: "打印泰嘉面单" }).click();
   await page.waitForFunction(() => window.printCount === 5);
   assert.equal(labels, 4, "连续重打不再请求物流商");
+  assert.match(await page.evaluate(() => window.printedPaper), /official-paper-tall/);
+  await compact.locator("[data-label-size]").selectOption("100-100");
+  await compact.getByRole("button", { name: "打印泰嘉面单" }).click();
+  await page.waitForFunction(() => window.printCount === 6);
+  assert.equal(labels, 5, "短版单独获取，不使用长版文件");
+  assert.match(await page.evaluate(() => window.printedPaper), /official-paper-square/);
+  await compact.locator("[data-label-size]").selectOption("100-150");
+  await compact.getByRole("button", { name: "打印泰嘉面单" }).click();
+  await page.waitForFunction(() => window.printCount === 7);
+  assert.equal(labels, 5, "切回长版只使用长版缓存");
+  assert.match(await page.evaluate(() => window.printedPaper), /official-paper-tall/);
   await page.getByRole("button", { name: "图文卡片" }).click();
   await card.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });

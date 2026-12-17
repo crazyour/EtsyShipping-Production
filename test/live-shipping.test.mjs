@@ -351,7 +351,7 @@ test("泰嘉 EU_V 优先按名称选择 E邮宝长，覆盖旧短版设置", asy
       channel: "EU_V", labelSettings: { paper: "100×100mm" },
       live: { provider: "takesend", corpBillid: "TS2612153054807" } });
     f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
-    const label = await f.service.label("SHP-EU");
+    const label = await f.service.label("SHP-EU", "100-150");
     assert.equal(label.type, "application/pdf");
     assert.equal(requests.filter((url) => url.includes("action=getPageLabelByChannelCode")).length, 1);
     assert.equal(requests.filter((url) => url.includes("action=getOrderPrintLabel")).length, 1);
@@ -803,4 +803,41 @@ test("泰嘉相同账号渠道复用纸张结果，每次仍取得当前官方�
   await f.service.label("SHP-CACHE");
   assert.equal(paperCalls, 1);
   assert.equal(labelCalls, 2);
+});
+
+test("泰嘉可连续选择短版、长版、短版，按所选尺寸调用模板", async (t) => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+  t.after(() => {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  });
+  const papers = [];
+  let shortOnly = false;
+  const f = fixture(async (url, options) => {
+    if (String(url).includes("getPageLabelByChannelCode")) return Response.json({ StatusCode: true, pagerList: [
+      { pagerCode: "SQUARE", pagerName: "E邮宝短" },
+      ...(!shortOnly ? [{ pagerCode: "TALL", pagerName: "E邮宝长" }] : []),
+    ] });
+    if (String(url).includes("getOrderPrintLabel")) {
+      papers.push(/<paper>([^<]+)<\/paper>/.exec(new URLSearchParams(options.body).get("xml"))[1]);
+      return new Response('<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/test.pdf</printurl></printlabel>');
+    }
+    return new Response("%PDF-1.4\nfixture");
+  });
+  await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+  f.data.shipments.push({ id: "SHP-SIZE", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,
+    channel: "EU_V", labelSettings: { paper: "100×100mm" }, live: { provider: "takesend", corpBillid: "CORP1" } });
+  f.values.set(workspacePrefix() + ":data", JSON.stringify(f.data));
+  await f.service.label("SHP-SIZE");
+  await f.service.label("SHP-SIZE", "100-150");
+  await f.service.label("SHP-SIZE", "100-100");
+  assert.deepEqual(papers, ["SQUARE", "TALL", "SQUARE"]);
+  await assert.rejects(f.service.label("SHP-SIZE", "invalid"), /请选择/);
+  shortOnly = true;
+  f.data.shipments[0].channel = "SHORT-ONLY";
+  f.values.set(workspacePrefix() + ":data", JSON.stringify(f.data));
+  await assert.rejects(f.service.label("SHP-SIZE", "100-150"), /切换另一尺寸/);
+  await f.service.label("SHP-SIZE", "100-100");
+  assert.equal(papers.at(-1), "SQUARE");
 });

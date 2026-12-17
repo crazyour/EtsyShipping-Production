@@ -1822,3 +1822,8 @@ dialog::backdrop {
 .carrier-reconciliation .timeline li:last-child { padding-bottom: 4px; }
 .freight-totals { padding: 10px 14px; color: #475569; border-bottom: 1px solid var(--line); }
 .freight-totals strong { color: #163d78; font-variant-numeric: tabular-nums; }
+
+.label-size-picker { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; color: #475569; font-size: 12px; }
+.label-size-picker select { min-height: 34px; max-width: 100%; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 7px; color: #163d78; background: #fff; }
+.compact-actions .label-size-picker { width: 100%; order: -2; }
+.compact-actions .label-size-picker select { width: 100%; }

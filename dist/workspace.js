@@ -197,7 +197,16 @@ function liveSummary(shipment, presets = []) {
     <span>物流单号：${shipment.tracking ? `<strong>${esc(shipment.tracking)}</strong>` : "承运商暂未返回"}</span></div>
     ${shipment.carrierSync?.lastMile ? `<div>尾程 / 转单号：<strong>${esc(shipment.carrierSync.lastMile)}</strong> ${esc(shipment.carrierSync.carrier)}</div>` : ""}
     ${shipment.carrierSync?.bill ? `<div>账单合计：${esc(billLabel(shipment))}</div>` : ""}
-    ${shipment.live.provider === "takesend" ? "<small>纸张优先选 E邮宝长</small>" : ""}</div>`;
+    </div>`;
+}
+function selectedLabelSize(shipment, choices) {
+  return choices?.get(shipment.id) || (shipment.labelSettings?.paper === "100×100mm" ? "100-100" : "100-150");
+}
+function officialPrintButton(shipment, choices, primary = false) {
+  const picker = shipment.live?.provider === "takesend"
+    ? `<label class="label-size-picker">面单尺寸<select data-label-size="${esc(shipment.id)}" aria-label="面单尺寸 ${esc(shipment.live.corpBillid)}">
+      ${options([["100-100", "10×10 cm（短版）"], ["100-150", "10×15 cm（长版）"]], selectedLabelSize(shipment, choices))}</select></label>` : "";
+  return picker + btn(`打印${liveName(shipment)}面单`, "print-official", shipment.id, primary);
 }
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
 const deleteInventoryButton = (row) => `<button type="button" class="action-button danger" data-action="delete-inventory" data-id="${esc(row.id)}" aria-label="删除库存 ${esc(row.sku)}">删除</button>`;
@@ -325,6 +334,9 @@ export class WorkspaceUI {
       }
     });
     this.dialog = document.querySelector("#workDialog");
+    this.dialog.addEventListener("change", (e) => {
+      if (e.target.matches("[data-label-size]")) this.change(e);
+    });
     this.dialog.addEventListener("click", (e) => {
       const image = this.viewableImage(e.target);
       if (image) this.openImageViewer(image).catch((err) => this.toast(err.message));
@@ -750,7 +762,7 @@ export class WorkspaceUI {
       return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span></div></header>
         <div class="order-card-body"><div class="order-card-images" aria-label="${esc(o.externalId || o.number)} 的全部商品图片">${items.map((item, index) => `<figure>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<figcaption>${esc(item.title || `商品 ${index + 1}`)} × ${esc(item.quantity)}</figcaption></figure>`).join("")}</div><div class="order-card-buyer"><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
         <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
-        ${shipment ? `<div class="order-card-shipping">${liveSummary(shipment, this.data.presets)}${btn(`打印${liveName(shipment)}面单`, "print-official", shipment.id)}</div>` : ""}
+        ${shipment ? `<div class="order-card-shipping">${liveSummary(shipment, this.data.presets)}${officialPrintButton(shipment, this.labelSizes)}</div>` : ""}
         <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${o.status === "待复核" ? btn("确认复核", "confirm-review", o.id, true) : btn("查看详情", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
@@ -826,7 +838,7 @@ export class WorkspaceUI {
       const carrier = liveSummary(shipment, this.data.presets);
       const officialActions = shipment?.live
         ? btn("刷新物流单号", "refresh-proxy-tracking", shipment.id) + btn("下载面单", "download-official", shipment.id) +
-          btn(`打印${liveName(shipment)}面单`, "print-official", shipment.id, true) : "";
+          officialPrintButton(shipment, this.labelSizes, true) : "";
       const toggle = type === "非库存货"
         ? `<button type="button" class="action-button proxy-stock-toggle" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} 标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}">标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}</button>`
         : "";
@@ -1115,7 +1127,7 @@ export class WorkspaceUI {
       <section class="order-detail-section"><h3>收货地址</h3><dl class="address-grid">${address.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v || "—")}</dd></div>`).join("")}</dl></section>
       <section class="order-detail-section"><h3>订单商品与报关信息 · ${items.length} 种 / ${o.quantity} 件</h3>${table(["图片", "商品 / 平台 SKU", "数量", "销售单价", "申报资料", "SKU（可选）"], rows)}</section>
       ${o.status === "待复核" ? '<label class="check-label"><input name="reviewed" type="checkbox" required>我已核对收件资料、所有商品及数量</label>' : ""}
-      <section class="order-detail-section"><h3>物流信息</h3>${shipment?.live ? liveSummary(shipment, this.data.presets) : ""}<p>${shipment ? esc(shipment.warehouse) + (shipment.live ? " · 正式物流单" : ` · ${esc(shipment.provider)} · ${esc(shipment.tracking)}（演练物流单）`) : "尚未选择物流与发货仓库"}</p>${shipment?.live ? btn(`打印${liveName(shipment)}面单`, "print-official", shipment.id) + (o.status === "仓库处理中" ? btn(`撤销${liveName(shipment)}并退回待选择物流`, "cancel-live-shipment", shipment.id) : "") : ""}</section>
+      <section class="order-detail-section"><h3>物流信息</h3>${shipment?.live ? liveSummary(shipment, this.data.presets) : ""}<p>${shipment ? esc(shipment.warehouse) + (shipment.live ? " · 正式物流单" : ` · ${esc(shipment.provider)} · ${esc(shipment.tracking)}（演练物流单）`) : "尚未选择物流与发货仓库"}</p>${shipment?.live ? officialPrintButton(shipment, this.labelSizes) + (o.status === "仓库处理中" ? btn(`撤销${liveName(shipment)}并退回待选择物流`, "cancel-live-shipment", shipment.id) : "") : ""}</section>
       <section class="order-detail-section"><h3>礼品留言</h3><p class="gift-message">${esc(o.giftMessage?.trim() ? o.giftMessage : "未填写")}</p></section>
       <section class="order-detail-section"><h3>备注与原始资料</h3><p>${esc(o.notes || "无备注")}</p>${o.isGift ? "<p>礼品订单</p>" : ""}<div class="attachment-list">${o.attachments?.length ? o.attachments.map((a) => btn(a.name, "view-file", a.id)).join("") : '<p class="muted">没有附加原始资料。</p>'}</div>${o.source?.text ? `<details class="order-extra"><summary>查看提取原文</summary><pre class="source-text">${esc(o.source.text)}</pre></details>` : ""}</section>
       <details class="order-extra"><summary>处理记录</summary>${this.auditTable(this.data.audit.filter((a) => a.target === id).slice(0, 10))}</details>`,
@@ -1309,7 +1321,7 @@ export class WorkspaceUI {
           "<tr><td>" + esc(order.number) + "</td><td>" + liveName(shipment) + "<small>" + esc(shipment.channel) + "</small></td><td>" + esc(shipment.live.corpBillid) +
           "</td><td>" + esc(shipment.tracking || "承运商暂未返回") +
           "</td><td>" + tag(order.status) + "</td><td><div class=\"row-actions\">" +
-          btn("查看订单", "order", order.id) + btn(`打印${liveName(shipment)}面单`, "print-official", shipment.id) +
+          btn("查看订单", "order", order.id) + officialPrintButton(shipment, this.labelSizes) +
           (order.status === "仓库处理中" ? btn(`撤销${liveName(shipment)}并退回`, "cancel-live-shipment", shipment.id) : "") +
           "</div></td></tr>"))
         : empty("暂无已提交的正式订单", "成功提交后可在这里查看订单与面单。")) +
@@ -1541,7 +1553,7 @@ export class WorkspaceUI {
       (t
         ? this.panel(
             "当前任务详情",
-            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${taskShipment?.live ? `从${liveName(taskShipment)}正式接口获取原面单。` : "演练物流单无官方面单文件。"}</p>${taskShipment?.live ? btn(`打印${liveName(taskShipment)}面单`, "print-official", t.shipmentId) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${taskShipment?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
+            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${taskShipment?.live ? `从${liveName(taskShipment)}正式接口获取原面单。` : "演练物流单无官方面单文件。"}</p>${taskShipment?.live ? officialPrintButton(taskShipment, this.labelSizes) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${taskShipment?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
           )
         : "")
     );
@@ -1722,7 +1734,7 @@ export class WorkspaceUI {
     const canCancel = this.data.orders.some((order) => order.id === s.orderId && order.status === "仓库处理中");
     const actions = s.status === "已取消" ? "" : btn("人工同步 / 处理异常", "tracking-event", id) +
       (s.live ? syncButton(s, "sync-shipment-details") + btn(`从${liveName(s)}刷新追踪号`, "refresh-live-tracking", id) +
-        btn(`打印${liveName(s)}面单`, "print-official", id) +
+        officialPrintButton(s, this.labelSizes) +
         (canCancel ? btn(`撤销${liveName(s)}并退回待选择物流`, "cancel-live-shipment", id) : "")
         : btn("取消演练物流单", "cancel-shipment", id));
     this.dialogForm(
@@ -2065,6 +2077,13 @@ export class WorkspaceUI {
   async change(e) {
     const input = e.target;
     try {
+      if (input.matches("[data-label-size]")) {
+        this.labelSizes ||= new Map();
+        this.labelSizes.set(input.dataset.labelSize, input.value);
+        for (const select of document.querySelectorAll("[data-label-size]"))
+          if (select.dataset.labelSize === input.dataset.labelSize) select.value = input.value;
+        return;
+      }
       if (input.id === "pdfFiles") {
         await this.pdf.addFiles([...input.files]);
         return;
@@ -2149,16 +2168,18 @@ export class WorkspaceUI {
     const s = this.data.shipments.find((row) => row.id === id && row.live && row.status !== "已取消");
     if (!s || !this.active) throw new Error("物流单已取消或登录已失效，请刷新核对。");
     this.labelCache ||= new LabelCache();
-    const fingerprint = (row) => JSON.stringify(["takesend-long-v1", row.id, row.live, row.tracking, row.channel, row.labelSettings, row.carrierSync?.lastMile]);
+    const paper = s.live.provider === "takesend" ? selectedLabelSize(s, this.labelSizes) : undefined;
+    const fingerprint = (row) => JSON.stringify(["label-size-v2", paper, row.id, row.live, row.tracking, row.channel, row.labelSettings, row.carrierSync?.lastMile]);
     const key = fingerprint(s);
-    const file = await this.labelCache.get(key, () => this.downloadOfficialLabel(id));
+    const file = await this.labelCache.get(key, () => this.downloadOfficialLabel(id, paper));
     const current = this.data.shipments.find((row) => row.id === id && row.status !== "已取消");
-    if (!this.active || !current || fingerprint(current) !== key)
+    if (!this.active || !current || fingerprint(current) !== key ||
+        (paper && selectedLabelSize(current, this.labelSizes) !== paper))
       throw new Error("订单已更新，请重新点击打印。");
     return file;
   }
-  async downloadOfficialLabel(id) {
-    const response = await fetch(`/api/live-shipment?label=${encodeURIComponent(id)}`, {
+  async downloadOfficialLabel(id, paper) {
+    const response = await fetch(`/api/live-shipment?label=${encodeURIComponent(id)}${paper ? "&paper=" + encodeURIComponent(paper) : ""}`, {
       headers: { "x-admin-action": "1" }, credentials: "same-origin",
     });
     if (!response.ok) {
@@ -2470,6 +2491,9 @@ export class WorkspaceUI {
       case "print-official": {
         const downloading = action === "download-official";
         const originalText = el?.textContent;
+        const sizePickers = [...document.querySelectorAll("[data-label-size]")]
+          .filter((select) => select.dataset.labelSize === id);
+        sizePickers.forEach((select) => { select.disabled = true; });
         if (el) {
           el.disabled = true;
           el.textContent = downloading ? "正在下载…" : "正在准备打印…";
@@ -2494,6 +2518,7 @@ export class WorkspaceUI {
           }
           throw error;
         } finally {
+          sizePickers.forEach((select) => { select.disabled = false; });
           if (el?.isConnected) {
             el.disabled = false;
             el.textContent = originalText;

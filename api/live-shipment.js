@@ -10,7 +10,7 @@ export default async function handler(request, response) {
     const service = createLiveShippingService();
     const url = new URL(request.url, "http://localhost");
     if (request.method === "GET" && url.searchParams.has("label")) {
-      const { bytes, type } = await service.label(url.searchParams.get("label"));
+      const { bytes, type } = await service.label(url.searchParams.get("label"), url.searchParams.get("paper") ?? undefined);
       response.writeHead(200, { "Content-Type": type, "Content-Disposition": "inline", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
       response.end(bytes);
       return;
