@@ -59,7 +59,7 @@ try {
       const { result } = await shared.service.mutate({ action: "recordCarrierSync", operationId: crypto.randomUUID(),
         revision: data.revision, args: [body.shipmentId, {
           checkedAt, issues: [], tracking: "TRACK-UPDATED", lastMile: "LOCAL-GB-1234",
-          bill: { checkedAt, currency: "CNY", total: "31.59", items: [
+          bill: { checkedAt, currency: "CNY", freight: "28.39", extra: "3.20", total: "31.59", settlementKg: "0.043", items: [
             { name: "运费", amount: "28.39" }, { name: "其他费用", amount: "3.20" },
           ] },
           scans: [{ time: "2026-12-17 10:00", location: "London", text: "已交当地派送" }],
@@ -236,6 +236,11 @@ try {
   await page.fill("#workspaceSearch", "TS-TEST");
   await page.getByRole("button", { name: "同步物流与费用" }).click();
   await page.locator("tbody").getByText("CNY 28.39", { exact: true }).first().waitFor();
+  assert.deepEqual(await page.locator("thead th").allTextContents(), [
+    "业务单号 / 顾客", "物流商", "收货渠道", "物流单号 / 尾程", "运费", "其他费用", "费用合计",
+    "实重", "材积重", "结算重", "仓库 / 状态", "最新物流信息", "操作",
+  ]);
+  assert.match(await page.locator("tbody tr").innerText(), /CNY 28.39[\s\S]*CNY 3.20[\s\S]*CNY 31.59[\s\S]*未返回[\s\S]*未返回[\s\S]*0.043 kg/);
   assert.match(await page.locator(".freight-totals").innerText(), /正式单 1 笔.*已获取账单 1 笔.*CNY 28.39/);
   await page.screenshot({ path: "test-output/freight-list.png" });
   await page.locator(".latest-scan summary").click();
@@ -248,7 +253,7 @@ try {
   ]);
   const { readFile } = await import("node:fs/promises");
   const csv = await readFile(await freight.path(), "utf8");
-  assert.match(csv, /TS-TEST.*TRACK-UPDATED.*LOCAL-GB-1234.*"30","CNY","31.59".*其他费用 3.20/);
+  assert.match(csv, /TS-TEST.*TRACK-UPDATED.*LOCAL-GB-1234.*"30","CNY","28.39","3.20","31.59","0.043".*其他费用 3.20/);
   assert.doesNotMatch(csv, /BILL1|Example Buyer|Example Street/);
   await page.locator('[data-action="shipment"]').click();
   const info = page.locator("#workDialog .carrier-reconciliation");

@@ -178,8 +178,8 @@ test("核算按币种精确合计，排除撤销和演练单，待出账和零�
   assert.doesNotMatch(summary, /EUR/);
   const rows = freightRows(shipments, []);
   assert.equal(rows.length, 5);
-  assert.equal(rows[3].账单合计, "0.00");
-  assert.equal(rows[4].账单合计, undefined);
+  assert.equal(rows[3].费用合计, "0.00");
+  assert.equal(rows[4].费用合计, undefined);
   assert.equal(rows[4].查费状态, "待核单");
 });
 
@@ -216,7 +216,7 @@ test("泰嘉运费与其他费用分开核算，保留含附加费的账单总�
   const [row] = freightRows([shipment], []);
   assert.equal(row.运费, "0.000");
   assert.equal(row.其他费用, "3.00");
-  assert.equal(row.账单合计, "3.00");
+  assert.equal(row.费用合计, "3.00");
   assert.match(freightSummary([shipment]), /运费合计.*CNY 0.00/);
 });
 

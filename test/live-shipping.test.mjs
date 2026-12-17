@@ -680,7 +680,7 @@ test("泰嘉按公司单号查运单和转单号，按运单核费，部分失�
     if (url.endsWith("/PostInterfaceService?method=searchOrderAmt")) {
       const row = mode === "pending" ? { billid: "WAY1", statusCode: "error", message: "还未核单！" } :
         { statusCode: "success", billid: mode === "wrong" ? "WAY2" : "WAY1", ccyCode: "RMB",
-          freightAmt: mode === "wrong" ? "999" : "28.390", otherAmt: "0.101" };
+          freightAmt: mode === "wrong" ? "999" : "28.390", otherAmt: "0.101", weight: "0.043" };
       return Response.json({ statusCode: "success", datas: [row] });
     }
     throw new Error("unexpected API");
@@ -709,6 +709,7 @@ test("泰嘉按公司单号查运单和转单号，按运单核费，部分失�
   assert.equal(saved.carrierSync.scans[0].text, "已交接");
   assert.equal(saved.carrierSync.bill.currency, "CNY");
   assert.equal(saved.carrierSync.bill.total, "28.491");
+  assert.equal(saved.carrierSync.bill.settlementKg, "0.043");
   assert.equal(saved.events.length, 2);
   mode = "wrong";
   assert.deepEqual((await sync()).issues, ["费用查询失败"]);

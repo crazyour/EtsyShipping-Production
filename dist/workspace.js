@@ -158,7 +158,8 @@ function carrierDetails(s) {
       <dt>运费</dt><dd><strong>${esc(billLabel(s))}</strong>${bill ? `<small>获取于 ${date(bill.checkedAt)}</small>` : ""}</dd>
       ${details ? `<dt>费用明细</dt><dd>${esc(details)}</dd>` : ""}
       ${bill ? `<dt>费用合计</dt><dd>${esc(bill.currency)} ${esc(bill.total)}</dd>` : ""}
-      ${chargeGrams ? `<dt>计费重</dt><dd>${esc(chargeGrams)} g</dd>` : ""}
+      <dt>结算重</dt><dd>${bill?.settlementKg ? `${esc(bill.settlementKg)} kg` : chargeGrams ? `${esc(chargeGrams)} g` : "未返回"}</dd>
+      <dt>实重</dt><dd>承运商未返回</dd><dt>材积重</dt><dd>承运商未返回</dd>
       ${s.live.fourpxTracking ? `<dt>4PX 跟踪号</dt><dd>${esc(s.live.fourpxTracking)}</dd>` : ""}
     </dl>
     <small>${checkedAt ? "上次查询 " + date(checkedAt) : "尚未同步轨迹与费用"}${issues?.length ? " · " + esc(issues.join("，")) : ""}</small>
@@ -190,7 +191,8 @@ export function freightRows(shipments, orders) {
     return { 店铺: order?.store, 平台订单号: order?.externalId, 业务单号: order?.number, 国家: order?.country,
       物流商: s.provider, 渠道: s.channel, 公司或委托单号: s.live.corpBillid, 物流单号: s.tracking,
       "4PX跟踪号": s.live.fourpxTracking, 尾程服务商: sync.carrier, 尾程或转单号: lastMileNumber(s),
-      预计运费CNY: s.fee || "", 账单币种: bill?.currency, 账单合计: bill?.total, 运费: freightAmount(bill), 其他费用: bill?.extra,
+      预计运费CNY: s.fee || "", 账单币种: bill?.currency, 运费: freightAmount(bill), 其他费用: bill?.extra,
+      费用合计: bill?.total, 结算重kg: bill?.settlementKg || (sync.chargeGrams ? String(sync.chargeGrams / 1000) : ""),
       费用明细: bill?.items?.map((i) => i.name + " " + i.amount).join(" / "),
       账单获取时间: bill?.checkedAt, 查费状态: bill ? (bill.checkedAt === sync.checkedAt ? "已返回" : "沿用上次账单") : billLabel(s),
       最近轨迹: sync.scans?.[0]?.text, 轨迹时间: sync.scans?.[0]?.time, 上次查询: sync.checkedAt };
@@ -1798,7 +1800,7 @@ export class WorkspaceUI {
         ) +
           freightSummary(rows) +
           table(
-            ["业务单号 / 顾客", "物流商 / 渠道", "物流单号 / 尾程", "运费 / 预计", "仓库 / 状态", "最新物流信息", "操作"],
+            ["业务单号 / 顾客", "物流商", "收货渠道", "物流单号 / 尾程", "运费", "其他费用", "费用合计", "实重", "材积重", "结算重", "仓库 / 状态", "最新物流信息", "操作"],
             rows.map((s) => {
               const o = orders.get(s.orderId);
               const sync = s.carrierSync, latest = sync?.scans?.[0];
@@ -1806,12 +1808,16 @@ export class WorkspaceUI {
               const billName = s.live?.provider === "takesend" ? "泰嘉发货单号" : liveBillName(s);
               const latestText = latest?.text || (s.live ? (sync?.checkedAt ? "暂无承运商轨迹" : "尚未同步轨迹") : s.events?.[0]?.text || s.exception || "暂无轨迹");
               return `<tr><td>${esc(o?.number)}<small>${esc(o?.buyerName || o?.recipient)}</small><small>${esc(o?.store)} · ${esc(o?.country)}</small></td>
-                <td>${esc(s.provider)}<small>${esc(s.channel)}</small></td>
+                <td>${esc(s.provider)}</td><td>${esc(s.presetName || s.channel)}${s.presetName && s.channel !== s.presetName ? `<small>${esc(s.channel)}</small>` : ""}</td>
                 <td class="shipping-numbers">${s.live ? `<small>${billName}</small>${esc(s.live.corpBillid)}
                   ${s.tracking && s.tracking !== s.live.corpBillid && s.tracking !== lastMile ? `<small>运单号　${esc(s.tracking)}</small>` : ""}
                   <small>国外尾程 ${esc(sync?.carrier)}</small>${lastMile ? `<strong class="last-mile">${esc(lastMile)}</strong>` : "暂未返回"}` : esc(s.tracking)}</td>
                 <td>${s.live ? `<strong>${esc(billLabel(s))}</strong>` : "演练单"}<small>预计 ${s.fee ? "CNY " + esc(s.fee) : "未填写"}</small>
                   ${sync?.bill && sync.bill.checkedAt !== sync.checkedAt ? "<small>沿用上次账单</small>" : ""}</td>
+                <td>${sync?.bill?.extra !== undefined ? `${esc(sync.bill.currency)} ${esc(sync.bill.extra)}` : "—"}</td>
+                <td>${sync?.bill ? `<strong>${esc(sync.bill.currency)} ${esc(sync.bill.total)}</strong>` : "—"}</td>
+                <td class="muted">未返回</td><td class="muted">未返回</td>
+                <td>${sync?.bill?.settlementKg ? `${esc(sync.bill.settlementKg)} kg` : sync?.chargeGrams ? `${esc(sync.chargeGrams)} g` : "—"}</td>
                 <td>${esc(s.warehouse)}<small>${tag(s.status)}</small></td>
                 <td class="latest-scan">${esc(latestText)}<small>${esc([latest?.time, latest?.location].filter(Boolean).join(" · "))}</small>
                   ${sync?.issues?.length ? `<small>${esc(sync.issues.join("，"))}</small>` : ""}
