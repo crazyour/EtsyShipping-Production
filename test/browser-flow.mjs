@@ -70,6 +70,14 @@ try {
     assert.ok(await page.locator("#pageContent h1").textContent());
   }
   assert.equal(await page.locator('[data-page="admin"]').count(), 0);
+  await page.locator('[data-tracking-exception]').click();
+  assert.equal(await page.locator('#pageContent h1').innerText(), '异常件');
+  assert.equal(await page.locator('#statusFilter').inputValue(), '运输异常');
+  assert.equal(await page.locator('[data-tracking-exception]').getAttribute('aria-current'), 'page');
+  assert.match(await page.locator('#pageContent tbody').innerText(), /地址待确认/);
+  await navigate('tracking');
+  assert.equal(await page.locator('#statusFilter').inputValue(), '');
+  assert.equal(await page.locator('[data-tracking-exception]').getAttribute('aria-current'), null);
   await navigate("logistics");
   assert.match(await page.locator("#pageContent").innerText(), /云途物流[\s\S]*燕文物流[\s\S]*递四方 4PX[\s\S]*菜鸟国际快递[\s\S]*顺丰国际/);
   assert.equal(await page.locator(".logistics-card").count(), 8);

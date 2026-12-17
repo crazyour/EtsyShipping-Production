@@ -634,6 +634,13 @@ export class WorkspaceUI {
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     });
+    document.querySelectorAll("[data-tracking-exception]").forEach((button) => {
+      const active = this.page === "tracking" && this.filter === "运输异常";
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
     document.querySelector("#workspaceTitle").textContent =
       pages[this.page] || "工作台";
     document.querySelector("#recordStatus").textContent =
@@ -768,7 +775,7 @@ export class WorkspaceUI {
       [
         "物流异常",
         this.data.shipments.filter((s) => s.status === "运输异常").length,
-        "tracking",
+        "tracking-exception",
       ],
     ];
     const totals = {};
@@ -1791,9 +1798,9 @@ export class WorkspaceUI {
     const rows = this.trackingRows();
     const orders = new Map(this.data.orders.map((o) => [o.id, o]));
     return (
-      this.heading("物流状态与异常", btn("导出运费核算表", "export-freight")) +
+      this.heading(this.filter === "运输异常" ? "异常件" : "物流状态与异常", btn("导出运费核算表", "export-freight")) +
       this.panel(
-        "物流订单",
+        this.filter === "运输异常" ? "异常件列表" : "物流订单",
         this.toolbar(
           `<label>物流状态<select id="statusFilter">${options(["", "待交运", "运输中", "运输异常", "已签收", "已取消"], this.filter)}</select></label>`,
           "搜索订单号、收货地址、顾客姓名或物流单号",
@@ -2486,7 +2493,7 @@ export class WorkspaceUI {
     if (action.startsWith("pdf-")) return this.pdf.action(action.slice(4), id);
     switch (action) {
       case "goto":
-        document.querySelector(`[data-page="${id}"]`)?.click();
+        document.querySelector(id === "tracking-exception" ? "[data-tracking-exception]" : `[data-page="${id}"]`)?.click();
         break;
       case "logistics-refresh":
         await this.loadLogisticsProviders(true);

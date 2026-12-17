@@ -138,6 +138,9 @@ async function enterApp(mode, user) {
 }
 function showPage(page) {
   state.page = page;
+  const exceptionButton = document.querySelector("[data-tracking-exception]");
+  exceptionButton.classList.remove("active");
+  exceptionButton.removeAttribute("aria-current");
   document.querySelectorAll("[data-page]").forEach((b) => {
     b.classList.toggle("active", b.dataset.page === page);
     if (b.dataset.page === page) b.setAttribute("aria-current", "page");
@@ -327,6 +330,17 @@ document.querySelectorAll("[data-warehouse-outcome]").forEach((button) => button
     state.workspace.render();
   }
 }));
+document.querySelector("[data-tracking-exception]").addEventListener("click", () => {
+  showPage("tracking");
+  if (state.mode === "demo" && state.workspace) {
+    state.workspace.filter = "运输异常";
+    state.workspace.render();
+  } else {
+    const button = document.querySelector("[data-tracking-exception]");
+    button.classList.add("active");
+    button.setAttribute("aria-current", "page");
+  }
+});
 $("#menuButton").addEventListener("click", () => {
   const open = $("#sidebar").classList.toggle("open");
   $("#menuButton").setAttribute("aria-expanded", String(open));
