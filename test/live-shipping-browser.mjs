@@ -10,6 +10,9 @@ try {
   const data = emptyWorkspace();
   data.orders.push({ ...exampleOrder, id: "ORD-BROWSER", number: "TEST-01", status: "待选物流",
     craftCategory: "未分类", sku: "BM-01", phone: "15551234567", state: "WA" });
+  data.orders.push({ ...exampleOrder, id: "ORD-CUSTOM", number: "CUSTOM-01", status: "待选物流",
+    craftCategory: "未分类", sku: "", country: "GB", address2: "Unit 2", city: "London", postal: "SW1A 1AA",
+    product: "Custom wall decor", stockStatus: "缺货" });
   data.customsCategories.push({ id: "C-01", name: "书签", englishName: "Brass bookmark", hsCode: "830629",
     material: "Brass", usage: "Decoration", value: 12, currency: "USD", enabled: true });
   const shared = sharedFixture();
@@ -21,9 +24,15 @@ try {
     { id: "fourpx", name: "递四方 4PX", configured: true, fields: [] },
   ] } }));
   const submitted = [], errors = [];
-  let labels = 0;
+  const labelPage = await context.newPage();
+  await labelPage.setContent("<h1>Test label</h1><p>TS-TEST</p>");
+  const pdf = await labelPage.pdf({ width: "100mm", height: "100mm" });
+  await labelPage.close();
+  let labels = 0, customShipment, customQueries = 0;
   await context.route("**/api/live-shipment?label=*", (route) => {
     labels++;
+    if (customShipment && route.request().url().endsWith("=" + customShipment))
+      return route.fulfill({ contentType: "application/pdf", body: pdf });
     return route.fulfill({ contentType: "image/png", body: Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
@@ -33,6 +42,8 @@ try {
     submitted.push(body);
     const { data } = await shared.service.read();
     if (body.action === "refreshTracking") {
+      if (body.shipmentId === customShipment && ++customQueries === 1)
+        return route.fulfill({ status: 422, json: { error: "泰嘉暂未生成追踪号" } });
       await shared.service.mutate({ action: "updateLiveTracking", operationId: crypto.randomUUID(),
         revision: data.revision, args: [body.shipmentId, "TRACK-UPDATED"] }, "admin", true);
       return route.fulfill({ json: { tracking: "TRACK-UPDATED" } });
@@ -41,14 +52,18 @@ try {
     const { result } = await shared.service.mutate({
       action: cancel ? "cancelLiveShipment" : "recordLiveShipment", operationId: crypto.randomUUID(), revision: data.revision,
       args: cancel ? [body.shipmentId, "BILL1", "用户撤销"] : [body.orderId, body.values,
-        { provider: body.provider, corpBillid: "BILL1", tracking: "TRACK", customerNumber: "REF" }],
+        { provider: body.provider, corpBillid: body.provider === "takesend" ? "TS-TEST" : "BILL1", tracking: body.provider === "takesend" ? "" : "TRACK", customerNumber: "REF" }],
     }, "admin", true);
+    if (body.provider === "takesend") customShipment = result.shipmentId;
     await route.fulfill({ json: result });
   });
   const page = await context.newPage();
   await page.addInitScript(() => {
     window.printCount = 0;
-    window.print = () => { window.printCount++; };
+    window.print = () => {
+      window.printCount++;
+      window.printedCanvas = document.querySelector("#printArea .official-paper-square canvas")?.width;
+    };
   });
   page.setDefaultTimeout(5500);
   page.on("pageerror", (e) => errors.push(e.message));
@@ -92,5 +107,60 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(submitted.length, 6);
   assert.equal(labels, 2);
-  console.log("渠道添加、两家正式发货草稿、代打单、追踪号刷新、单次打印与撤销回退通过（模拟接口）");
+  await page.locator('[data-action="select"][data-id="ORD-CUSTOM"]').click();
+  await page.locator('[data-action="shipping-draft"][data-id="ORD-CUSTOM"]').click();
+  const address = page.locator(".shipping-destination");
+  assert.match(await address.innerText(), /英国（GB）[\s\S]*Example Buyer[\s\S]*100 Example Street, Unit 2, London, SW1A 1AA/);
+  await page.selectOption("#field-provider", "泰嘉物流");
+  await page.selectOption("#field-preset", "P-TS-US_E_V");
+  assert.equal(await page.isVisible("#destinationWarning"), true);
+  await page.selectOption("#field-preset", "P-TS-UK_V");
+  assert.equal(await page.isVisible("#destinationWarning"), false);
+  await address.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-output/draft-address.png" });
+  await page.check('#workForm [type="checkbox"]');
+  await Promise.all([
+    page.waitForResponse((response) => response.status() === 422 && response.url().endsWith("/api/live-shipment")),
+    page.getByRole("button", { name: "向泰嘉申请物流单号" }).click(),
+  ]);
+  const card = page.locator('.proxy-print-order[data-order="ORD-CUSTOM"]');
+  assert.match(await card.innerText(), /非库存货[\s\S]*有货[\s\S]*英国普货泡货18000[\s\S]*TS-TEST[\s\S]*承运商暂未返回/);
+  assert.equal(await card.locator(".proxy-stock-reason").count(), 0);
+  await page.screenshot({ path: "test-output/live-proxy-print.png" });
+  await card.locator('[data-action="toggle-proxy-stock"]').click();
+  await card.getByText("标记为有货").waitFor();
+  await page.locator('[data-action="proxy-stock-filter"][data-id="非库存货|缺货"]').click();
+  await card.getByRole("button", { name: "打印泰嘉面单" }).click();
+  await page.waitForFunction(() => window.printCount === 3);
+  assert.ok(await page.evaluate(() => window.printedCanvas > 1000));
+  await card.getByText("TRACK-UPDATED", { exact: true }).waitFor();
+  await page.fill("#workspaceSearch", "track-updated");
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes("/api/workspace?since=")),
+    card.getByText("刷新物流单号").click(),
+  ]);
+  assert.equal(await page.locator("#workDialog[open]").count(), 0);
+  const [download] = await Promise.all([page.waitForEvent("download"), card.getByText("下载面单").click()]);
+  assert.equal(download.suggestedFilename(), "TS-TEST.pdf");
+  assert.equal(customQueries, 3);
+  await page.getByRole("button", { name: "紧凑列表" }).click();
+  const compact = page.locator('.proxy-compact tr[data-order="ORD-CUSTOM"]');
+  assert.match(await compact.innerText(), /英国（GB）[\s\S]*TS-TEST[\s\S]*TRACK-UPDATED[\s\S]*缺货/);
+  await page.screenshot({ path: "test-output/proxy-compact.png" });
+  await compact.getByRole("button", { name: "打印泰嘉面单" }).click();
+  await page.waitForFunction(() => window.printCount === 4);
+  assert.equal(labels, 5);
+  await page.getByRole("button", { name: "图文卡片" }).click();
+  await card.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-output/proxy-live-mobile.png" });
+  assert.equal(await card.evaluate((row) => row.scrollWidth <= row.clientWidth), true);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  assert.equal(submitted.filter((s) => s.provider === "takesend").length, 1);
+  await go("orders");
+  await page.fill("#workspaceSearch", "TS-TEST");
+  await page.locator(".order-card-shipping").getByText("TRACK-UPDATED", { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log("三家模拟下单、目的地核对、缺货时打印与下载、追踪号补查和撤销回退通过");
 } finally { await browser.close(); }

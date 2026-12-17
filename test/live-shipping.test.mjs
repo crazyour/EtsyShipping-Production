@@ -162,7 +162,13 @@ test("缺少 SKU、报关品类和仓库资料时仍请求泰嘉并记录其成�
     assert.equal(calls, 1);
     assert.equal(result.corpBillid, "CORP-NO-SKU");
     const saved = JSON.parse(f.values.get(`${workspacePrefix()}:data`));
-    assert.equal(saved.orders[0].stockStatus, "缺货");
+    assert.equal(saved.orders[0].stockStatus, "有货");
+    assert.equal(saved.orders[0].proxyPrintType, "非库存货");
+    assert.equal(saved.orders[0].proxyPrintStatus, "有货");
+    assert.equal(saved.orders[0].proxyPrintShortages, undefined);
+    assert.equal(saved.orders[0].inventoryReservation, undefined);
+    assert.deepEqual(saved.inventory, f.data.inventory);
+    assert.equal(saved.shipments[0].tracking, "");
     assert.equal(saved.shipments[0].customsDeclaration, undefined);
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;

@@ -1,5 +1,6 @@
 // Run with PLAYWRIGHT_MODULE pointing to an installed playwright module.
 import assert from "node:assert/strict";
+import { seedWorkspace } from "../dist/workspace-store.js";
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
@@ -75,7 +76,7 @@ try {
   assert.match(await page.locator("#pageContent").innerText(), /本机演练模式/);
   assert.equal(await page.locator('[data-action="logistics-edit"]').count(), 0);
   await navigate("labels");
-  assert.equal(await page.locator(".label-config-card").count(), 7);
+  assert.equal(await page.locator(".label-config-card").count(), seedWorkspace().presets.length);
   assert.match(await page.locator("#pageContent").innerText(), /国际电商专递-CD[\s\S]*欧洲-泡货专线[\s\S]*敏货电商专递/);
   await action("label-settings-edit", "P-SF-INT0263");
   assert.equal(await page.locator("#field-labelFormat").inputValue(), "PDF");

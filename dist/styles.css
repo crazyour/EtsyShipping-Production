@@ -834,6 +834,35 @@ tbody tr.selected-row {
 .shipping-review-section .shipping-products {
   margin-bottom: 0;
 }
+.shipping-destination {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 18px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  background: #eff6ff;
+  border-left: 3px solid var(--blue);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.shipping-destination strong {
+  display: block;
+  font-size: 17px;
+  color: #163d78;
+}
+.shipping-destination b { color: var(--navy); }
+#destinationWarning {
+  grid-column: 1 / -1;
+  border-top: 1px solid #bfdbfe;
+  padding-top: 8px;
+  color: var(--red);
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .shipping-destination { grid-template-columns: 1fr; gap: 4px; }
+  .shipping-destination strong { display: inline; margin-left: 10px; }
+}
 .customs-declaration-grid {
   margin: 0;
 }

@@ -135,12 +135,46 @@ dialog.wide { width: min(1100px, calc(100vw - 32px)); }
 .proxy-type-tag { background: #f1f5f9; color: #475569; }
 .proxy-stock-toggle { border-color: #93c5fd; color: #1d4ed8; }
 .proxy-print-orders { display: grid; }
+.proxy-compact table { min-width: 790px; table-layout: fixed; }
+.proxy-compact th, .proxy-compact td { padding: 8px; border-right: 1px solid var(--line); }
+.proxy-compact th:nth-child(1) { width: 16%; }
+.proxy-compact th:nth-child(2) { width: 17%; }
+.proxy-compact th:nth-child(3) { width: 12%; }
+.proxy-compact th:nth-child(5) { width: 95px; }
+.proxy-compact th:last-child { width: 170px; }
+.proxy-compact .cell-link { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.compact-item { display: flex; align-items: center; gap: 6px; }
+.compact-item + .compact-item { margin-top: 6px; }
+.compact-item .product-thumb { width: 48px; min-width: 48px; height: 48px; }
+.compact-status, .compact-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.proxy-compact .action-button:not(.primary) {
+  padding: 2px 0; background: transparent; color: #1d4ed8; border: 0; min-height: 24px;
+}
+.proxy-compact .action-button:not(.primary):hover { text-decoration: underline; }
+.compact-actions .primary { order: -1; width: 100%; min-height: 28px; padding: 3px 8px; }
+.proxy-compact .carrier-identifiers { display: grid; color: #475569; }
+.proxy-compact .carrier-identifiers strong { display: inline-block; max-width: 100%; }
 .proxy-print-order { padding: 14px 16px; border-bottom: 1px solid #eef2f7; }
 .proxy-print-order:last-child { border-bottom: 0; }
 .proxy-print-order > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
 .proxy-print-order > header > div:first-child { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .proxy-print-order span, .proxy-print-order small { color: #526176; }
-.proxy-print-order .proxy-carrier-numbers { color: #163d78; font-size: 13px; }
+.proxy-carrier-row, .order-card-shipping {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 0;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.proxy-carrier-row + .proxy-print-products { margin-top: 0; }
+.order-card-shipping { margin: 0 1rem; }
+.order-detail-section > .carrier-summary { margin: 1rem; }
+.carrier-summary { min-width: 0; overflow-wrap: anywhere; color: #163d78; }
+.carrier-identifiers { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 3px; }
+.carrier-identifiers strong { color: #163d78; user-select: all; font-variant-numeric: tabular-nums; }
 .proxy-print-order .proxy-stock-reason { color: #b91c1c; }
 .proxy-print-order-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .proxy-print-products { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 10px; margin-top: 12px; }

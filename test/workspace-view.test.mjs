@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { customsDeclarationDetails, itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
+import { shippingAddress, destinationWarning, customsDeclarationDetails, itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
 
 test("order cards read inline size and color fields from extracted variation text", () => {
   const variation = "Material Steel Primary Color Rust Size 25 x 18 cm Finish Matte";
@@ -55,7 +55,7 @@ test("available proxy-print cards expose item checks and direct print actions", 
       tasks: [{ id: "TASK-1", orderId: order.id, warehouse: "东京仓", status: "待打印" }] },
   }, [order]);
   assert.match(live, /data-action="print-official" data-id="SHP-LIVE"/);
-  assert.match(live, /泰嘉公司单号：[\s\S]*TS2612153223349[\s\S]*运单号：待生成/);
+  assert.match(live, /泰嘉公司单号：[\s\S]*TS2612153223349[\s\S]*物流单号：承运商暂未返回/);
   assert.match(live, /打印泰嘉面单/);
   assert.doesNotMatch(live, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="open-proxy-task"/);
@@ -63,6 +63,9 @@ test("available proxy-print cards expose item checks and direct print actions", 
     query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend", corpBillid: "TS2612153223349" } }], tasks: [] },
   }, [{ ...order, proxyPrintStatus: "缺货" }]);
   assert.match(missing, /data-action="print-official" data-id="SHP-LIVE"/);
+  assert.match(missing, /data-action="refresh-proxy-tracking" data-id="SHP-LIVE"/);
+  assert.match(missing, /data-action="download-official" data-id="SHP-LIVE"/);
+  assert.doesNotMatch(missing, /打印演练/);
 });
 
 test("泰嘉打印按钮取得官方文件后直接唤起浏览器打印", async () => {
@@ -143,4 +146,20 @@ test("customs declaration details keep VAT, HS code and EU identifiers", () => {
     ["申报金额", "1.02 USD"], ["制造商识别码", "MFR-1"], ["欧盟 M-PID", "gb-bxg"],
     ["欧盟 NS-PID", "bxg-ty"], ["欧盟 S-PID", "STD-1"],
   ]);
+});
+
+test("草稿显示国家、收件人和完整地址，跨目的地方案给出核对提示", () => {
+  const order = { country: "GB", recipient: "A & B", address: "<Road 1>", address2: "Apt 2",
+    district: "District", city: "London", state: "England", postal: "W1", phone: "+44 00" };
+  const html = shippingAddress(order);
+  assert.match(html, /英国（GB）/);
+  assert.match(html, /A &amp; B · \+44 00/);
+  assert.match(html, /&lt;Road 1&gt;, Apt 2, District, London, England, W1/);
+  assert.doesNotMatch(html, /<Road|undefined/);
+  const preset = { provider: "其他", providerName: "泰嘉物流", channel: "US_E_V" };
+  assert.match(destinationWarning({ country: "CH" }, preset), /瑞士（CH）.*US/);
+  assert.equal(destinationWarning(order, { ...preset, channel: "UK_V" }), "");
+  assert.equal(destinationWarning(order, { ...preset, channel: "EU_V" }), "");
+  assert.equal(destinationWarning(order, { countries: "US, gb" }), "");
+  assert.match(destinationWarning(order, { countries: "CA,US" }), /英国/);
 });

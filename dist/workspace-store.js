@@ -170,15 +170,19 @@ export const uid = (prefix) =>
   `${prefix}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 export const normalizePlatformOrderNumber = (value) =>
   String(value || "").trim().replace(/^ETSY-/i, "").toUpperCase();
-export function proxyPrintTypeOf(data, order) {
-  const items = order?.items?.length
-    ? order.items
-    : [{ sku: order?.sku, quantity: order?.quantity }];
-  return items.length && items.every((item) => {
-    const sku = String(item.sku || "").trim();
-    return sku && data.inventory.some((row) => row.sku === sku);
-  }) ? "库存货" : "非库存货";
+function inventoryMatches(data, order) {
+  const items = order?.items?.length ? order.items : [order];
+  return items.map((item) => {
+    const sku = String(item?.sku || "").trim();
+    return Boolean(sku && data.inventory.some((row) => row.sku === sku));
+  });
 }
+export function proxyPrintTypeOf(data, order) {
+  return inventoryMatches(data, order).every(Boolean) ? "库存货" : "非库存货";
+}
+// A custom item outside the inventory ledger has no quantity to reserve.
+// Mixed orders still need the normal whole-order inventory check.
+const outsideInventory = (data, order) => !inventoryMatches(data, order).some(Boolean);
 function syncPdfOrderNumbers(data) {
   for (const order of data.orders) {
     if (order.sourceType === "pdf" && typeof order.externalId === "string" && order.externalId.trim())
@@ -258,6 +262,20 @@ function syncOrderDefaults(data) {
     if (!String(order.craftCategory || "").trim()) order.craftCategory = "未分类";
     if (order.proxyPrintStatus !== undefined && !Object.hasOwn(order, "proxyPrintType"))
       order.proxyPrintType = proxyPrintTypeOf(data, order);
+    // Recover legacy automatic shortages only for the current official shipment.
+    if (order.proxyPrintType === "非库存货" && order.proxyPrintStatus === "缺货" &&
+        order.status === "仓库处理中" && !order.archived && !order.inventoryReservation &&
+        !Object.hasOwn(order, "proxyStockManual") && order.proxyPrintShortages?.length &&
+        order.proxyPrintShortages.every((reason) => /^(有商品未填写 SKU|订单没有可核对的 SKU|.+ 未建立库存)$/.test(reason)) &&
+        data.shipments?.some((s) => s.id === order.proxyPrintShipmentId && s.orderId === order.id &&
+          s.live && s.status !== "已取消") && outsideInventory(data, order)) {
+      order.proxyStockManual = data.audit?.some((entry) => entry.target === order.id &&
+        entry.action === "切换非库存货状态" && entry.at >= order.proxyPrintQueuedAt) || false;
+      if (!order.proxyStockManual) {
+        order.stockStatus = order.proxyPrintStatus = "有货";
+        delete order.proxyPrintShortages;
+      }
+    }
   }
 }
 const field = (key, label, type = "text", options = {}) => ({
@@ -1131,12 +1149,15 @@ export class WorkspaceStore {
       )
         throw new Error("该物流方案不支持订单目的国。");
       const shipmentId = uid("SHP");
-      const { stockStatus, proxyPrintType, deductions, shortages } = this.reserveOrderInventory(d, o);
+      const { stockStatus, proxyPrintType, deductions, shortages } = live && outsideInventory(d, o)
+        ? { stockStatus: "有货", proxyPrintType: "非库存货", deductions: [], shortages: [] }
+        : this.reserveOrderInventory(d, o);
       const shipment = {
         id: shipmentId,
         orderId,
         provider: p.provider === "其他" ? p.providerName : p.provider,
         channel: p.channel,
+        presetName: p.name,
         presetId: p.id,
         labelSettings: {
           source: p.labelSource,
@@ -1192,6 +1213,7 @@ export class WorkspaceStore {
       o.stockStatus = stockStatus;
       o.proxyPrintStatus = stockStatus;
       o.proxyPrintType = proxyPrintType;
+      o.proxyStockManual = false;
       o.proxyPrintQueuedAt = now();
       o.proxyPrintShipmentId = shipmentId;
       if (deductions.length) o.inventoryReservation = { shipmentId, items: deductions };
@@ -1241,7 +1263,8 @@ export class WorkspaceStore {
       for (const order of orders) {
         const result = this.reserveOrderInventory(d, order);
         order.proxyPrintType = result.proxyPrintType;
-        order.proxyPrintShortages = result.shortages;
+        if (order.proxyStockManual && outsideInventory(d, order)) delete order.proxyPrintShortages;
+        else order.proxyPrintShortages = result.shortages;
         if (result.stockStatus !== "有货") continue;
         const shipmentId = order.proxyPrintShipmentId || d.shipments.find((shipment) => shipment.orderId === order.id && shipment.status !== "已取消")?.id;
         if (!shipmentId) {
@@ -1274,6 +1297,7 @@ export class WorkspaceStore {
       if (order.inventoryReservation)
         throw new Error("该订单已经占用库存，不能手动切换。");
       order.proxyPrintStatus = order.proxyPrintStatus === "有货" ? "缺货" : "有货";
+      order.proxyStockManual = true;
       order.stockStatus = order.proxyPrintStatus;
       order.updatedAt = now();
       return order.proxyPrintStatus;
@@ -1603,6 +1627,7 @@ export class WorkspaceStore {
     delete order.proxyPrintShipmentId;
     delete order.proxyPrintShortages;
     delete order.proxyPrintType;
+    delete order.proxyStockManual;
   }
   deleteInventory(id) {
     return this.commit("删除库存记录", id, (d) => {
