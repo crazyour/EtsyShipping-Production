@@ -470,40 +470,104 @@ test("removed administration preserves legacy data without exposing retired muta
   assert.throws(() => s.validate(broken), /引用/);
 });
 
-test("旧版正式非库存货自动缺货可恢复，保留人工缺货和库存不足", () => {
+test("正式单默认非库存缺货，刷新和重新读取保持人工选择，纠正旧版自动有货", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const id = store.saveOrder({ ...order, externalId: "CUSTOM" });
-  store.review(id, "");
+  store.review(id, "BM-01");
   const values = shipmentValues(store, { preset: "P-TS-UK_V" });
   const live = { provider: "takesend", corpBillid: "CORP1", tracking: "" };
+  const before = structuredClone(store.data.inventory);
   const result = store.recordLiveShipment(id, values, live);
-  assert.equal(result.stockStatus, "有货");
+  assert.equal(result.stockStatus, "缺货");
+  assert.equal(result.proxyPrintType, "非库存货");
+  assert.deepEqual(result.deductions, []);
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
+  assert.deepEqual(store.data.inventory, before);
+  assert.equal(store.toggleProxyPrintStock(id), "有货");
+  assert.equal(new WorkspaceStore(storage).data.orders.find((o) => o.id === id).proxyPrintStatus, "有货");
+  assert.equal(store.toggleProxyPrintStock(id), "缺货");
+  store.refreshProxyPrint();
+  assert.equal(new WorkspaceStore(storage).data.orders.find((o) => o.id === id).proxyPrintStatus, "缺货");
   const legacy = JSON.parse(storage.value);
   const row = legacy.orders.find((o) => o.id === id);
-  delete row.proxyStockManual;
-  row.stockStatus = row.proxyPrintStatus = "缺货";
-  row.proxyPrintShortages = ["有商品未填写 SKU", "订单没有可核对的 SKU"];
-  storage.value = JSON.stringify(legacy);
-  const migrated = new WorkspaceStore(storage);
-  const current = migrated.data.orders.find((o) => o.id === id);
-  assert.equal(current.proxyPrintStatus, "有货");
-  assert.equal(current.proxyPrintShortages, undefined);
-  assert.equal(current.inventoryReservation, undefined);
-  assert.equal(migrated.toggleProxyPrintStock(id), "缺货");
-  migrated.refreshProxyPrint();
-  assert.equal(new WorkspaceStore(storage).data.orders.find((o) => o.id === id).proxyPrintStatus, "缺货");
-  legacy.audit.unshift({ action: "切换非库存货状态", target: id, at: row.proxyPrintQueuedAt });
-  const manual = memory();
-  manual.value = JSON.stringify(legacy);
-  assert.equal(new WorkspaceStore(manual).data.orders.find((o) => o.id === id).proxyPrintStatus, "缺货");
-  migrated.cancelLiveShipment(result.shipmentId, live.corpBillid, "退回");
-  const requeued = migrated.recordLiveShipment(id, values, { ...live, corpBillid: "CORP2" });
-  assert.equal(requeued.stockStatus, "有货");
-  const next = migrated.saveOrder({ ...order, externalId: "LIMITED" });
-  migrated.review(next, "BM-01");
-  migrated.data.inventory.find((r) => r.sku === "BM-01").quantity = 1;
-  const low = migrated.recordLiveShipment(next, values, { ...live, corpBillid: "CORP3" });
-  assert.equal(low.stockStatus, "缺货");
-  assert.equal(low.proxyPrintType, "库存货");
-  assert.deepEqual(low.deductions, []);
+  delete row.proxyStockMode;
+  row.proxyStockManual = false;
+  row.stockStatus = row.proxyPrintStatus = "有货";
+  legacy.audit = legacy.audit.filter((entry) => entry.action !== "切换非库存货状态");
+  const old = memory(); old.value = JSON.stringify(legacy);
+  const recovered = new WorkspaceStore(old);
+  assert.equal(recovered.data.orders.find((o) => o.id === id).proxyPrintStatus, "缺货");
+  assert.equal(recovered.toggleProxyPrintStock(id), "有货");
+  assert.equal(new WorkspaceStore(old).data.orders.find((o) => o.id === id).proxyPrintStatus, "有货");
+  row.proxyStockManual = true;
+  old.value = JSON.stringify(legacy);
+  assert.equal(new WorkspaceStore(old).data.orders.find((o) => o.id === id).proxyPrintStatus, "有货");
+  store.cancelLiveShipment(result.shipmentId, live.corpBillid, "退回");
+  assert.equal(store.recordLiveShipment(id, values, { ...live, corpBillid: "CORP2" }).stockStatus, "缺货");
+});
+
+test("列表确认发货同步订单、任务和待回填，重复操作不重复记录或扣库存", () => {
+  const store = new WorkspaceStore(memory());
+  const id = store.saveOrder({ ...order, externalId: "DISPATCH-1" });
+  store.review(id, "BM-01");
+  const { shipmentId } = store.createShipment(id, shipmentValues(store));
+  const stock = structuredClone(store.data.inventory);
+  assert.throws(() => store.shipOrder(shipmentId), /确认包裹/);
+  assert.equal(store.data.orders.find((o) => o.id === id).status, "仓库处理中");
+  store.shipOrder(shipmentId, { confirmed: true });
+  assert.equal(store.data.orders.find((o) => o.id === id).status, "已发货");
+  assert.equal(store.data.tasks.find((t) => t.shipmentId === shipmentId).status, "已交运");
+  const s = store.data.shipments.find((s) => s.id === shipmentId);
+  assert.equal(s.status, "运输中");
+  const count = s.events.length;
+  assert.equal(store.shipOrder(shipmentId, { confirmed: true }).alreadyShipped, true);
+  assert.equal(store.data.shipments.find((s) => s.id === shipmentId).events.length, count);
+  assert.equal(store.data.returns.filter((r) => r.shipmentId === shipmentId).length, 1);
+  assert.deepEqual(store.data.inventory, stock);
+  assert.throws(() => store.cancelShipment(shipmentId, "撤单"), /交运/);
+  assert.throws(() => store.shipOrder("missing", { confirmed: true }), /不可发货/);
+});
+
+test("仓库失败原因可重试发货，成功后清除失败标记且不重复扣库存", () => {
+  const store = new WorkspaceStore(memory());
+  const id = store.saveOrder({ ...order, externalId: "RETRY-DISPATCH" });
+  store.review(id, "BM-01");
+  const { shipmentId } = store.createShipment(id, shipmentValues(store));
+  const taskId = store.data.tasks.find((t) => t.shipmentId === shipmentId).id;
+  const inventory = structuredClone(store.data.inventory);
+  assert.throws(() => store.recordDispatchFailure(taskId, ""), /失败原因/);
+  store.recordDispatchFailure(taskId, "物流商未揽收");
+  const task = store.data.tasks.find((t) => t.id === taskId);
+  assert.equal(task.dispatchFailure.reason, "物流商未揽收");
+  assert.equal(task.status, "待领取");
+  assert.equal(store.data.orders.find((o) => o.id === id).status, "仓库处理中");
+  store.shipOrder(shipmentId, { confirmed: true });
+  assert.equal(store.data.tasks.find((t) => t.id === taskId).dispatchFailure, undefined);
+  assert.equal(store.data.tasks.find((t) => t.id === taskId).status, "已交运");
+  assert.deepEqual(store.data.inventory, inventory);
+  assert.throws(() => store.recordDispatchFailure(taskId, "失败"), /不可标记/);
+});
+
+test("独立大图入口逐商品保存，保留原图和订单状态，支持仓库中订单", () => {
+  const store = new WorkspaceStore(memory());
+  const id = store.saveOrder({ ...order, externalId: "CLEAR-IMAGE", items: [
+    { title: "One", sku: "BM-01", quantity: 1, unitPrice: 12, imageFileId: "IMG-original" },
+    { title: "Two", sku: "BM-01", quantity: 1, unitPrice: 12, imageFileId: "IMG-other" },
+  ] });
+  store.review(id, ["BM-01", "BM-01"]);
+  store.createShipment(id, shipmentValues(store));
+  const inventory = structuredClone(store.data.inventory);
+  const tasks = structuredClone(store.data.tasks);
+  store.saveOrderImage(id, 0, { fileId: "IMG-clear", name: "clear.jpg" });
+  const saved = store.data.orders.find((o) => o.id === id);
+  assert.equal(saved.items[0].imageFileId, "IMG-clear");
+  assert.equal(saved.items[0].originalImageFileId, "IMG-original");
+  assert.equal(saved.items[1].imageFileId, "IMG-other");
+  assert.equal(saved.status, "仓库处理中");
+  const next = store.saveOrderImage(id, 0, { fileId: "IMG-next", name: "next.png" });
+  assert.deepEqual(next.unusedFileIds, ["IMG-clear"]);
+  assert.equal(store.data.orders.find((o) => o.id === id).items[0].originalImageFileId, "IMG-original");
+  assert.deepEqual(store.data.inventory, inventory);
+  assert.deepEqual(store.data.tasks, tasks);
+  assert.throws(() => store.saveOrderImage(id, 2, { fileId: "IMG-x" }), /商品已变化/);
 });

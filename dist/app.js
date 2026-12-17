@@ -320,6 +320,13 @@ $("#demoButton").addEventListener("click", async () => {
 document
   .querySelectorAll("[data-page]")
   .forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
+document.querySelectorAll("[data-warehouse-outcome]").forEach((button) => button.addEventListener("click", () => {
+  showPage("warehouse");
+  if (state.workspace) {
+    state.workspace.warehouseOutcome = button.dataset.warehouseOutcome;
+    state.workspace.render();
+  }
+}));
 $("#menuButton").addEventListener("click", () => {
   const open = $("#sidebar").classList.toggle("open");
   $("#menuButton").setAttribute("aria-expanded", String(open));

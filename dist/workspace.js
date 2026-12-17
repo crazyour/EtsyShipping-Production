@@ -28,7 +28,7 @@ export const pages = {
   shipping: "待选择物流",
   proxyPrint: "代打单",
   inventory: "库存",
-  warehouse: "仓库与打印",
+  warehouse: "仓库任务",
   returns: "Etsy 人工回填",
   tracking: "物流状态",
   master: "业务设置",
@@ -108,6 +108,9 @@ function destination(order) {
   const code = String(order.country || "").trim().toUpperCase();
   const name = (/^[A-Z]{2}$/.test(code) && regions?.of(code)) || order.countryName;
   return name && code && name !== code ? `${name}（${code}）` : name || code || "未填写国家";
+}
+export function taskDispatchOutcome(task) {
+  return task.status === "已交运" ? "发货成功" : task.status !== "已取消" && task.dispatchFailure ? "发货失败" : "";
 }
 export function shippingAddress(order) {
   const recipient = [order.recipient, order.company, order.phone].filter(Boolean).join(" · ");
@@ -503,6 +506,7 @@ export class WorkspaceUI {
   }
   navigate(page) {
     this.page = page;
+    this.warehouseOutcome = "";
     this.query = "";
     this.filter = "";
     this.storeFilter = "";
@@ -545,6 +549,11 @@ export class WorkspaceUI {
       b.classList.toggle("active", b.dataset.page === this.page);
       if (b.dataset.page === this.page) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
+    });
+    document.querySelectorAll("[data-warehouse-outcome]").forEach((button) => {
+      const active = this.page === "warehouse" && this.warehouseOutcome === button.dataset.warehouseOutcome;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
     });
     document.querySelector("#workspaceTitle").textContent =
       pages[this.page] || "工作台";
@@ -760,7 +769,7 @@ export class WorkspaceUI {
       const items = orderItems(o);
       const shipment = this.data?.shipments.find((s) => s.orderId === o.id && s.live && s.status !== "已取消");
       return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span></div></header>
-        <div class="order-card-body"><div class="order-card-images" aria-label="${esc(o.externalId || o.number)} 的全部商品图片">${items.map((item, index) => `<figure>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<figcaption>${esc(item.title || `商品 ${index + 1}`)} × ${esc(item.quantity)}</figcaption></figure>`).join("")}</div><div class="order-card-buyer"><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
+        <div class="order-card-body"><div class="order-card-images" aria-label="${esc(o.externalId || o.number)} 的全部商品图片">${items.map((item, index) => `<figure>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<figcaption>${esc(item.title || `商品 ${index + 1}`)} × ${esc(item.quantity)}</figcaption>${btn("上传清晰大图", "upload-clear-image", `${o.id}|${index}`)}</figure>`).join("")}</div><div class="order-card-buyer"><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
         <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
         ${shipment ? `<div class="order-card-shipping">${liveSummary(shipment, this.data.presets)}${officialPrintButton(shipment, this.labelSizes)}</div>` : ""}
         <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${o.status === "待复核" ? btn("确认复核", "confirm-review", o.id, true) : btn("查看详情", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
@@ -836,16 +845,17 @@ export class WorkspaceUI {
       const task = this.data.tasks.find((row) => row.orderId === order.id && row.status !== "已取消");
       const shipment = this.data.shipments.find((row) => row.orderId === order.id && row.status !== "已取消");
       const carrier = liveSummary(shipment, this.data.presets);
+      const dispatch = shipment && order.status === "仓库处理中" ? btn("发货", "ship-order", shipment.id) : "";
       const officialActions = shipment?.live
-        ? btn("刷新物流单号", "refresh-proxy-tracking", shipment.id) + btn("下载面单", "download-official", shipment.id) +
-          officialPrintButton(shipment, this.labelSizes, true) : "";
+        ? btn("刷新物流单号", "refresh-proxy-tracking", shipment.id) + dispatch +
+          (shipment.live.provider === "takesend" ? "" : officialPrintButton(shipment, this.labelSizes, true)) : "";
       const toggle = type === "非库存货"
         ? `<button type="button" class="action-button proxy-stock-toggle" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} 标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}">标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}</button>`
         : "";
       const status = proxyPrintTypeTag(type) + stockTag(order.proxyPrintStatus) + tag(order.status);
       const details = btn("查看详情", "order", order.id);
       const warehouseActions = shipment?.live || order.proxyPrintStatus === "有货"
-        ? (shipment?.live ? "" : btn("打印演练标签", "print-proxy-label", order.id, true)) +
+        ? (shipment?.live ? "" : btn("打印演练标签", "print-proxy-label", order.id, true) + dispatch) +
           btn("打印拣货单", "print-proxy-picking", order.id) + (task ? btn("打开仓库任务", "open-proxy-task", task.id) : "")
         : "";
       if (this.compactProxy) {
@@ -901,7 +911,7 @@ export class WorkspaceUI {
         ? `${selectedStatus || "全部状态"} · 状态由库存 SKU 和数量自动核对`
         : "按库存 SKU 匹配结果显示库存货与非库存货";
     return this.heading("代打单", btn(this.compactProxy ? "图文卡片" : "紧凑列表", "toggle-proxy-layout") + btn("刷新代打单", "refresh-proxy-print", "", true)) +
-      `<div class="notice proxy-stock-rule">正式面单可直接打印，无需先改库存状态。未关联库存的正式订单默认归入「非库存货 · 有货」，可手动切换。库存货补足后，点击「刷新代打单」核对并扣减库存。</div><div class="orders-layout proxy-print-layout">${filters}${this.panel(
+      `<div class="notice proxy-stock-rule">申请单号后进入「非库存货 · 缺货」，到货后请手动标记为有货；刷新代打单不会自动更改此类订单的库存状态。泰嘉面单请到「仓库任务」中打印。</div><div class="orders-layout proxy-print-layout">${filters}${this.panel(
         "代打单列表",
         this.toolbar(`<span class="muted" role="status" aria-live="polite">${esc(description)} · 共 ${rows.length} 笔</span>`) + this.proxyPrintOrders(rows),
       )}</div>`;
@@ -1314,7 +1324,7 @@ export class WorkspaceUI {
                 `<tr class="${o?.id === r.id ? "selected-row" : ""}"><td>${esc(r.number)}<small>${esc(r.product)}</small></td><td>${esc(r.recipient)}</td><td>${esc(r.country)}</td><td><div class="row-actions">${btn("选择", "select", r.id)}${deleteOrderButton(r)}</div></td></tr>`,
             ),
           ),
-      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc([destination(o), o.city].filter(Boolean).join(" / "))}</dd></dl>${this.shippingProducts(o)}<div class="notice">准备发货后加入代打单：商品 SKU 均能在库存表匹配时归入“库存货”，并按数量自动核对有货或缺货；否则归入“非库存货”，可在代打单中手动切换状态。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“全部订单”完成复核。"))}</div>` +
+      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc([destination(o), o.city].filter(Boolean).join(" / "))}</dd></dl>${this.shippingProducts(o)}<div class="notice">正式申请单号后，订单进入“非库存货 → 缺货”，到货后请手动标记为有货。演练单仍按 SKU 和库存数量核对。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“全部订单”完成复核。"))}</div>` +
       this.panel(submitted.length && submitted.every(({ shipment }) => shipment.live.provider === "takesend")
         ? "已提交泰嘉的订单" : "最近已提交的正式订单", submitted.length
         ? table(["业务单号", "物流商 / 渠道", "物流商单号", "物流单号", "订单状态", "操作"], submitted.map(({ order, shipment }) =>
@@ -1401,7 +1411,7 @@ export class WorkspaceUI {
           });
           this.page = "proxyPrint";
           this.query = o.number;
-          this.proxyStockFilter = "";
+          this.proxyStockFilter = "非库存货|缺货";
           this.pageNumber = 1;
           try {
             await this.store.refresh();
@@ -1506,13 +1516,19 @@ export class WorkspaceUI {
     });
   }
   warehouse() {
+    const outcomeButtons = ["全部任务", "发货成功", "发货失败"].map((label, index) => {
+      const value = index ? label : "";
+      const count = this.data.tasks.filter((task) => !value || taskDispatchOutcome(task) === value).length;
+      return `<button type="button" data-action="warehouse-outcome" data-id="${value}" aria-pressed="${(this.warehouseOutcome || "") === value}" class="${(this.warehouseOutcome || "") === value ? "active" : ""}">${label} <b>${count}</b></button>`;
+    }).join("");
     const rows = this.data.tasks.filter(
       (t) =>
         this.matches({
           ...t,
           ...this.data.orders.find((o) => o.id === t.orderId),
         }) &&
-        (!this.filter || t.status === this.filter),
+        (!this.filter || t.status === this.filter) &&
+        (!this.warehouseOutcome || taskDispatchOutcome(t) === this.warehouseOutcome),
     );
     const t = rows.find((t) => t.id === this.selection) || rows[0];
     const o = t && this.data.orders.find((o) => o.id === t.orderId);
@@ -1526,9 +1542,10 @@ export class WorkspaceUI {
     };
     return (
       this.heading(
-        "仓库与打印",
+        "仓库任务",
         btn("打印机设置", "printer") + btn("扫描 / 输入任务号", "scan"),
       ) +
+      `<div class="status-chips warehouse-outcomes" aria-label="发货结果">${outcomeButtons}</div>` +
       `<div class="status-chips">${TASK_STATES.map((s) => `<button data-action="filter" data-id="${s}" class="${this.filter === s ? "active" : ""}">${s} <b>${this.data.tasks.filter((t) => t.status === s).length}</b></button>`).join("")}${btn("全部", "filter")}</div>` +
       this.panel(
         "仓库任务",
@@ -1546,14 +1563,14 @@ export class WorkspaceUI {
             rows.map((r) => {
               const order =
                 this.data.orders.find((o) => o.id === r.orderId) || {};
-              return `<tr class="${r.id === t?.id ? "selected-row" : ""}"><td>${esc(r.id)}<small>${esc(order.number)}</small></td><td>${esc(order.product)}<small>${esc(order.sku)}</small></td><td>${esc(order.quantity)}</td><td>${esc(r.warehouse)}</td><td>${tag(r.status)}</td><td>${esc(r.owner || "未领取")}</td><td>${btn("任务详情", "select", r.id)}</td></tr>`;
+              return `<tr class="${r.id === t?.id ? "selected-row" : ""}"><td>${esc(r.id)}<small>${esc(order.number)}</small></td><td>${esc(order.product)}<small>${esc(order.sku)}</small></td><td>${esc(order.quantity)}</td><td>${esc(r.warehouse)}</td><td>${tag(r.status)}${taskDispatchOutcome(r) ? `<small>${tag(taskDispatchOutcome(r))}</small>` : ""}${r.dispatchFailure && r.status !== "已交运" ? `<small>${esc(r.dispatchFailure.reason)}</small>` : ""}</td><td>${esc(r.owner || "未领取")}</td><td>${btn("任务详情", "select", r.id)}</td></tr>`;
             }),
           ),
       ) +
       (t
         ? this.panel(
             "当前任务详情",
-            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}</div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${taskShipment?.live ? `从${liveName(taskShipment)}正式接口获取原面单。` : "演练物流单无官方面单文件。"}</p>${taskShipment?.live ? officialPrintButton(taskShipment, this.labelSizes) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${taskShipment?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
+            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p><div class="row-actions">${item.imageFileId ? btn("查看大图", "view-image", item.imageFileId) : ""}</div>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${t.dispatchFailure && t.status !== "已交运" ? `<p class="notice" role="status">发货失败 · ${esc(t.dispatchFailure.reason)}</p>` : ""}<div class="row-actions">${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}${!["已取消", "已交运"].includes(t.status) ? btn(t.dispatchFailure ? "重试发货" : "发货", "ship-order", t.shipmentId) + btn("记录发货失败", "dispatch-failure", t.id) : ""}</div></div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${taskShipment?.live ? `从${liveName(taskShipment)}正式接口获取原面单。` : "演练物流单无官方面单文件。"}</p>${taskShipment?.live ? officialPrintButton(taskShipment, this.labelSizes) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${taskShipment?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
           )
         : "")
     );
@@ -2381,6 +2398,7 @@ export class WorkspaceUI {
         break;
       case "open-proxy-task":
         this.page = "warehouse";
+        this.warehouseOutcome = "";
         this.query = "";
         this.filter = "";
         this.selection = id;
@@ -2389,7 +2407,7 @@ export class WorkspaceUI {
       case "refresh-proxy-print":
         this.confirm(
           "刷新代打单",
-          "将重新核对所有缺货订单。能匹配库存 SKU 的订单会归入库存货；数量已经补足时会转为有货，并立即扣减对应 SKU 数量。已在有货中的订单不会重复扣减。",
+          "正式物流订单的有货／缺货状态由人工切换，本次刷新不会更改。演练缺货订单仍按 SKU 重新核对库存，整单充足时转为有货并扣减数量；已在有货中的订单不会重复扣减。",
           async () => {
             const result = await this.store.refreshProxyPrint();
             this.toast(result.moved
@@ -2487,6 +2505,56 @@ export class WorkspaceUI {
       case "print-order":
         this.printDocument(id);
         break;
+      case "warehouse-outcome":
+        this.warehouseOutcome = id;
+        this.filter = "";
+        this.selection = "";
+        this.render();
+        break;
+      case "dispatch-failure":
+        this.dialogForm("记录发货失败",
+          fields([field("reason", "失败原因", "textarea", { required: true, maxLength: 1000 })]),
+          async (values) => { await this.store.recordDispatchFailure(id, values.reason); this.toast("已记录，可在发货失败中查看并重试"); });
+        break;
+      case "upload-clear-image": {
+        const separator = id.lastIndexOf("|");
+        const orderId = id.slice(0, separator), index = Number(id.slice(separator + 1));
+        const order = this.data.orders.find((row) => row.id === orderId);
+        const item = order && orderItems(order)[index];
+        if (!item) throw new Error("商品已变化，请刷新后重试。");
+        this.dialogForm("上传清晰大图",
+          `<p><strong>${esc(order.externalId || order.number)}</strong> · ${esc(item.title)}</p>
+          <label class="form-field">选择商品大图<input type="file" name="clearImage" accept="image/png,image/jpeg,.png,.jpg,.jpeg" required></label>
+          <p class="muted">支持 PNG / JPG，单张不超过 5 MB。2.5 MB 以内保留原文件，更大的图片会自动优化。上传后用于商品查看与拣货打印，原图片保留。</p>`,
+          async (_values, form) => {
+            const source = form.querySelector('[name="clearImage"]').files[0];
+            const file = await prepareOrderImage(source);
+            const fileId = `IMG-${crypto.randomUUID()}`;
+            await this.fileDb("put", { id: fileId, blob: file, name: file.name });
+            const result = await this.store.saveOrderImage(orderId, index, { fileId, name: source.name });
+            if (!this.store.cloud) await Promise.allSettled(result.unusedFileIds.map((id) => this.fileDb("delete", id)));
+            this.toast(file === source ? "清晰大图已保存" : "图片已优化并保存");
+          }, "上传并保存");
+        break;
+      }
+      case "ship-order": {
+        const shipment = this.data.shipments.find((row) => row.id === id && row.status !== "已取消");
+        const order = shipment && this.data.orders.find((row) => row.id === shipment.orderId);
+        if (!shipment || !order) throw new Error("订单或物流单已变化，请刷新核对。");
+        this.dialogForm("确认发货 · " + (order.externalId || order.number),
+          `<p>请核对本次交运的订单与包裹。</p><dl class="detail-grid">
+            <dt>订单号</dt><dd>${esc(order.externalId || order.number)}</dd>
+            <dt>收件人 / 国家</dt><dd>${esc(order.recipient)} · ${esc(destination(order))}</dd>
+            <dt>物流方式</dt><dd>${esc(shipment.provider)} · ${esc(shipment.channel)}</dd>
+            <dt>物流单号</dt><dd>${esc(shipment.tracking || "尚未返回，可发货后刷新")}</dd>
+          </dl><p>确认后将订单标记为已发货，仓库任务标记为已交运，并加入 Etsy 待回填。</p>
+          <label class="check-label"><input type="checkbox" name="confirmed" required>已核对订单，包裹已交给物流商</label>`,
+          async () => {
+            await this.store.shipOrder(id, { confirmed: true });
+            this.toast("已确认发货，Etsy 待人工回填");
+          }, "确认发货");
+        break;
+      }
       case "download-official":
       case "print-official": {
         const downloading = action === "download-official";

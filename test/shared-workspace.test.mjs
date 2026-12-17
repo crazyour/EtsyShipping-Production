@@ -166,3 +166,22 @@ test("read, write and file endpoints require the server session and same-origin 
     }
   }
 });
+
+test("云端独立大图与原图同时保留，缺失上传不覆盖订单，可跨设备读取", async () => {
+  const { service, values, expires } = sharedFixture();
+  await service.putFile(png("IMG-old"));
+  const saved = await service.mutate(operation("saveOrder", [{ ...exampleOrder, externalId: "BIG-IMAGE", items: [
+    { title: "Product", quantity: 1, imageFileId: "IMG-old" },
+  ] }]), "admin");
+  await assert.rejects(service.mutate(operation("saveOrderImage", [saved.result, 0, { fileId: "IMG-missing" }], 1), "admin"), /附件不存在/);
+  await service.putFile(png("IMG-clear"));
+  const op = operation("saveOrderImage", [saved.result, 0, { fileId: "IMG-clear", name: "clear.png" }], 1);
+  await service.mutate(op, "admin");
+  await service.mutate(op, "admin");
+  const item = (await service.read()).data.orders[0].items[0];
+  assert.equal(item.imageFileId, "IMG-clear");
+  assert.equal(item.originalImageFileId, "IMG-old");
+  assert.equal(expires.has(workspacePrefix() + ":file:IMG-clear"), false);
+  assert.ok((await service.getFile("IMG-old")).base64);
+  assert.ok(values.has(workspacePrefix() + ":file:IMG-clear"));
+});

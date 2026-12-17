@@ -91,7 +91,10 @@ export class CloudWorkspaceStore {
       if (order.source?.fileId) order.source.fileId = files.get(order.source.fileId) || "";
       if (order.source?.imageChoices) order.source.imageChoices = order.source.imageChoices.flatMap((i) => files.get(i.fileId) ? [{ ...i, fileId: files.get(i.fileId) }] : []);
       if (order.attachments) order.attachments = order.attachments.flatMap((a) => files.get(a.id) ? [{ ...a, id: files.get(a.id) }] : []);
-      for (const item of order.items || []) if (item.imageFileId) item.imageFileId = files.get(item.imageFileId) || "";
+      for (const item of order.items || []) {
+        if (item.imageFileId) item.imageFileId = files.get(item.imageFileId) || "";
+        if (item.originalImageFileId) item.originalImageFileId = files.get(item.originalImageFileId) || "";
+      }
     }
     for (const row of legacy.inventory || [])
       if (row.imageFileId) row.imageFileId = files.get(row.imageFileId) || "";

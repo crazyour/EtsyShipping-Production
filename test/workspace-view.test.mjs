@@ -54,17 +54,18 @@ test("available proxy-print cards expose item checks and direct print actions", 
     query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend", corpBillid: "TS2612153223349" } }],
       tasks: [{ id: "TASK-1", orderId: order.id, warehouse: "东京仓", status: "待打印" }] },
   }, [order]);
-  assert.match(live, /data-action="print-official" data-id="SHP-LIVE"/);
+  assert.doesNotMatch(live, /data-action="print-official"/);
   assert.match(live, /泰嘉公司单号：[\s\S]*TS2612153223349[\s\S]*物流单号：承运商暂未返回/);
-  assert.match(live, /打印泰嘉面单/);
+  assert.doesNotMatch(live, /打印泰嘉面单/);
   assert.doesNotMatch(live, /data-action="print-proxy-label"/);
   assert.match(html, /data-action="open-proxy-task"/);
   const missing = WorkspaceUI.prototype.proxyPrintOrders.call({
     query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend", corpBillid: "TS2612153223349" } }], tasks: [] },
   }, [{ ...order, proxyPrintStatus: "缺货" }]);
-  assert.match(missing, /data-action="print-official" data-id="SHP-LIVE"/);
+  assert.doesNotMatch(missing, /data-action="print-official"/);
   assert.match(missing, /data-action="refresh-proxy-tracking" data-id="SHP-LIVE"/);
-  assert.match(missing, /data-action="download-official" data-id="SHP-LIVE"/);
+  assert.match(missing, /data-action="ship-order" data-id="SHP-LIVE"/);
+  assert.doesNotMatch(missing, /下载面单/);
   assert.doesNotMatch(missing, /打印演练/);
 });
 

@@ -113,8 +113,12 @@
             ><button data-page="inventory">
               <span aria-hidden="true">▦</span>库存</button
             ><button data-page="warehouse">
-              <span aria-hidden="true">▤</span>仓库与打印</button
-            ><button data-page="returns">
+              <span aria-hidden="true">▤</span>仓库任务</button>
+            <div class="warehouse-subnav" aria-label="仓库发货结果">
+              <button type="button" data-warehouse-outcome="发货成功">发货成功</button>
+              <button type="button" data-warehouse-outcome="发货失败">发货失败</button>
+            </div>
+            <button data-page="returns">
               <span aria-hidden="true">↥</span>Etsy 人工回填</button
             ><button data-page="tracking">
               <span aria-hidden="true">◎</span>物流状态

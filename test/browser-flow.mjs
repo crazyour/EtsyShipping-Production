@@ -165,6 +165,15 @@ try {
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .product-thumb`).first().evaluate((image) => getComputedStyle(image).width), "112px");
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .order-card-images figure`).count(), 2);
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] .order-card-images img`).count(), 2);
+  await action("upload-clear-image", `${orderId}|0`);
+  await page.locator('[name="clearImage"]').setInputFiles({ name: "clear-product.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zt9sAAAAASUVORK5CYII=", "base64") });
+  await submit();
+  const uploaded = await page.evaluate((id) => JSON.parse(localStorage.getItem("etsyshipping.workspace.v1")).orders.find((o) => o.id === id), orderId);
+  assert.notEqual(uploaded.items[0].imageFileId, savedManualOrder.items[0].imageFileId);
+  assert.equal(uploaded.items[0].originalImageFileId, savedManualOrder.items[0].imageFileId);
+  assert.equal(uploaded.items[1].imageFileId, savedManualOrder.items[1].imageFileId);
+  await page.screenshot({ path: "test-output/clear-image-entry.png", fullPage: true });
   await action("craft-filter", "浏览器雕刻工艺");
   assert.match(await page.locator("#pageContent").innerText(), /BROWSER-TEST/);
   assert.equal(await page.locator(`.order-card[data-order="${orderId}"] [data-action="confirm-review"]`).textContent(), "确认复核");
@@ -227,8 +236,18 @@ try {
       ).id,
     orderId,
   );
-  await navigate("warehouse");
-  await action("select", taskId);
+  await action("open-proxy-task", taskId);
+  assert.equal(await page.locator("#pageContent h1").textContent(), "仓库任务");
+  assert.match(await page.locator('#sidebar [data-page="warehouse"]').innerText(), /仓库任务/);
+  assert.match(await page.locator("tr.selected-row").innerText(), new RegExp(taskId));
+  assert.match(await page.locator(".task-detail").innerText(), new RegExp(taskId));
+  await action("dispatch-failure", taskId);
+  await fill({ reason: "测试未能交接包裹" });
+  await submit();
+  await page.locator('#sidebar [data-warehouse-outcome="发货失败"]').click();
+  assert.match(await page.locator(".task-detail").innerText(), /测试未能交接包裹/);
+  assert.equal(await page.locator(".task-detail").getByRole("button", { name: "重试发货", exact: true }).count(), 1);
+  await page.screenshot({ path: "test-output/warehouse-dispatch-failed.png", fullPage: true });
   await action("task-next", taskId);
   await action("task-next", taskId);
   await action("task-next", taskId);
@@ -241,6 +260,10 @@ try {
   await submit();
   await action("task-next", taskId);
   await submit();
+  await page.locator('#sidebar [data-warehouse-outcome="发货成功"]').click();
+  assert.match(await page.locator("tbody").innerText(), new RegExp(taskId));
+  assert.doesNotMatch(await page.locator(".task-detail").innerText(), /测试未能交接包裹/);
+  await page.screenshot({ path: "test-output/warehouse-dispatch-success.png", fullPage: true });
   console.log("Warehouse flow passed");
   await navigate("returns");
   const returnId = await page.evaluate(

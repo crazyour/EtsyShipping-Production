@@ -59,6 +59,7 @@ export class PdfImportUI {
         <label class="pdf-category-field" for="pdfCraftCategory"><span>工艺品类别 <strong>必选</strong></span><select id="pdfCraftCategory" required ${this.busy ? "disabled" : ""}><option value="">请选择已有工艺品类别</option>${categoryOptions}</select></label>
         <label class="file-button ${this.busy ? "is-disabled" : ""}">选择 PDF 文件<input id="pdfFiles" type="file" accept=".pdf,application/pdf" multiple ${this.busy ? "disabled" : ""}></label>
         <small>本批 PDF 提取的订单将默认归入所选类别，核对时可单独修改。</small>
+        <small>默认使用 PDF 提取的商品图片。需要清晰大图时，保存后到「全部订单」找到对应订单按需上传。</small>
       </div></section>` +
       (this.jobs.length ? `<section class="section"><div class="section-head"><h2>本次提取</h2><span role="status">${this.busy ? "正在依次处理文件…" : "请选择订单核对"}</span></div>
         <div class="pdf-jobs">${this.jobs.map((job) => this.jobCard(job)).join("")}</div></section>` : "");

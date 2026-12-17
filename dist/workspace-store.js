@@ -262,19 +262,17 @@ function syncOrderDefaults(data) {
     if (!String(order.craftCategory || "").trim()) order.craftCategory = "未分类";
     if (order.proxyPrintStatus !== undefined && !Object.hasOwn(order, "proxyPrintType"))
       order.proxyPrintType = proxyPrintTypeOf(data, order);
-    // Recover legacy automatic shortages only for the current official shipment.
-    if (order.proxyPrintType === "非库存货" && order.proxyPrintStatus === "缺货" &&
-        order.status === "仓库处理中" && !order.archived && !order.inventoryReservation &&
-        !Object.hasOwn(order, "proxyStockManual") && order.proxyPrintShortages?.length &&
-        order.proxyPrintShortages.every((reason) => /^(有商品未填写 SKU|订单没有可核对的 SKU|.+ 未建立库存)$/.test(reason)) &&
-        data.shipments?.some((s) => s.id === order.proxyPrintShipmentId && s.orderId === order.id &&
-          s.live && s.status !== "已取消") && outsideInventory(data, order)) {
-      order.proxyStockManual = data.audit?.some((entry) => entry.target === order.id &&
-        entry.action === "切换非库存货状态" && entry.at >= order.proxyPrintQueuedAt) || false;
-      if (!order.proxyStockManual) {
-        order.stockStatus = order.proxyPrintStatus = "有货";
-        delete order.proxyPrintShortages;
-      }
+    // Correct only legacy automatic non-inventory availability. Preserve staff decisions and reservations.
+    if (order.proxyPrintType === "非库存货" && order.status === "仓库处理中" &&
+        !order.archived && !order.inventoryReservation && order.proxyStockMode !== "manual" &&
+        data.shipments?.some((shipment) => shipment.id === order.proxyPrintShipmentId &&
+          shipment.orderId === order.id && shipment.live && shipment.status !== "已取消")) {
+      const manuallySet = order.proxyStockManual || data.audit?.some((entry) => entry.target === order.id &&
+        entry.action === "切换非库存货状态" && (!order.proxyPrintQueuedAt || entry.at >= order.proxyPrintQueuedAt));
+      if (!manuallySet) order.stockStatus = order.proxyPrintStatus = "缺货";
+      order.proxyStockMode = "manual";
+      order.proxyStockManual = Boolean(manuallySet);
+      delete order.proxyPrintShortages;
     }
   }
 }
@@ -941,7 +939,9 @@ export class WorkspaceStore {
         const customization = item.customization ?? "";
         if (typeof customization !== "string" || customization.length > 8000)
           throw new Error("定制内容必须是文字，且不能超过 8000 个字符。");
-        return { ...item, title: String(item.title).trim(), quantity, unitPrice, customization };
+        const previous = id && item.imageFileId && this.data.orders.find((o) => o.id === id)?.items?.find((row) => row.imageFileId === item.imageFileId);
+        return { ...(previous?.originalImageFileId ? { originalImageFileId: previous.originalImageFileId } : {}),
+          ...item, title: String(item.title).trim(), quantity, unitPrice, customization };
       });
       values.product = values.items.map((i) => i.title).join(" / ");
       values.sku = values.items.map((i) => i.sku || "").filter(Boolean).join(" / ");
@@ -1149,8 +1149,8 @@ export class WorkspaceStore {
       )
         throw new Error("该物流方案不支持订单目的国。");
       const shipmentId = uid("SHP");
-      const { stockStatus, proxyPrintType, deductions, shortages } = live && outsideInventory(d, o)
-        ? { stockStatus: "有货", proxyPrintType: "非库存货", deductions: [], shortages: [] }
+      const { stockStatus, proxyPrintType, deductions, shortages } = live
+        ? { stockStatus: "缺货", proxyPrintType: "非库存货", deductions: [], shortages: [] }
         : this.reserveOrderInventory(d, o);
       const shipment = {
         id: shipmentId,
@@ -1214,6 +1214,8 @@ export class WorkspaceStore {
       o.proxyPrintStatus = stockStatus;
       o.proxyPrintType = proxyPrintType;
       o.proxyStockManual = false;
+      if (live) o.proxyStockMode = "manual";
+      else delete o.proxyStockMode;
       o.proxyPrintQueuedAt = now();
       o.proxyPrintShipmentId = shipmentId;
       if (deductions.length) o.inventoryReservation = { shipmentId, items: deductions };
@@ -1286,7 +1288,7 @@ export class WorkspaceStore {
   refreshProxyPrint() {
     return this.commit("刷新代打单", "缺货订单", (d) => {
       const orders = d.orders
-        .filter((order) => !order.archived && order.proxyPrintStatus === "缺货")
+        .filter((order) => !order.archived && order.proxyPrintStatus === "缺货" && order.proxyStockMode !== "manual")
         .sort((a, b) => String(a.proxyPrintQueuedAt || "").localeCompare(String(b.proxyPrintQueuedAt || "")));
       let moved = 0, deducted = 0;
       for (const order of orders) {
@@ -1380,6 +1382,64 @@ export class WorkspaceStore {
       return { orderId: order.id, corpBillid };
     }, reason);
   }
+  saveOrderImage(orderId, index, values) {
+    if (!Number.isInteger(index) || index < 0 || !/^IMG-[\w-]{1,100}$/.test(values?.fileId || ""))
+      throw new Error("商品图片信息无效。");
+    return this.commit("上传清晰大图", orderId, (data) => {
+      const order = data.orders.find((row) => row.id === orderId && !row.archived);
+      if (!order) throw new Error("订单不存在或已归档。");
+      const items = order.items?.length ? order.items : [{ title: order.product, sku: order.sku || "",
+        quantity: order.quantity, variation: order.variation || "", customization: order.customization || "", unitPrice: null }];
+      if (!items[index]) throw new Error("商品已变化，请重新打开上传入口。");
+      const item = items[index];
+      if (!item.originalImageFileId && item.imageFileId) item.originalImageFileId = item.imageFileId;
+      const previous = item.imageFileId;
+      item.imageFileId = values.fileId;
+      item.imageName = String(values.name || "商品大图").slice(0, 300);
+      order.items = items;
+      order.updatedAt = now();
+      const retained = new Set(workspaceFileIds(data));
+      return { unusedFileIds: previous && !retained.has(previous) ? [previous] : [] };
+    });
+  }
+  recordDispatchFailure(taskId, reason) {
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 1000)
+      throw new Error("请填写发货失败原因，最多 1000 字。");
+    return this.commit("记录发货失败", taskId, (data) => {
+      const task = data.tasks.find((row) => row.id === taskId && !["已取消", "已交运"].includes(row.status));
+      const shipment = task && data.shipments.find((row) => row.id === task.shipmentId && row.status !== "已取消");
+      if (!task || !shipment) throw new Error("该仓库任务不可标记发货失败。");
+      task.dispatchFailure = { reason: reason.trim(), at: now(), actor: this.actor };
+      task.updatedAt = now();
+      shipment.events.unshift({ at: now(), text: "发货失败：" + reason.trim(), location: task.warehouse });
+    });
+  }
+  shipOrder(shipmentId, values = {}) {
+    if (values.confirmed !== true) throw new Error("请确认包裹已交给物流商。");
+    return this.commit("确认发货", shipmentId, (data) => {
+      const s = data.shipments.find((row) => row.id === shipmentId && row.status !== "已取消");
+      const order = s && data.orders.find((row) => row.id === s.orderId && !row.archived);
+      if (!s || !order) throw new Error("订单或物流单不可发货，请刷新后核对。");
+      if (order.status === "已发货") return { orderId: order.id, alreadyShipped: true };
+      if (order.status !== "仓库处理中") throw new Error("当前订单状态不能发货。");
+      const tasks = data.tasks.filter((row) => row.shipmentId === s.id && row.status !== "已取消");
+      if (!tasks.length) throw new Error("未找到有效仓库任务，请刷新后核对。");
+      const at = now();
+      for (const task of tasks) {
+        Object.assign(task, { status: "已交运", owner: task.owner || this.actor, shippedAt: at, updatedAt: at });
+        delete task.dispatchFailure;
+      }
+      if (!["运输中", "运输异常", "已签收"].includes(s.status)) s.status = "运输中";
+      s.shippedAt = at;
+      s.events.unshift({ at, text: s.live ? `${liveName(s)}包裹已确认发货` : "演练包裹已确认发货", location: s.warehouse });
+      order.status = "已发货";
+      order.shippedAt = at;
+      order.updatedAt = at;
+      if (!data.returns.some((row) => row.shipmentId === s.id))
+        data.returns.unshift({ id: uid("RET"), orderId: order.id, shipmentId: s.id, status: "待回填" });
+      return { orderId: order.id, alreadyShipped: false };
+    });
+  }
   advanceTask(id, values = {}) {
     this.commit("推进仓库任务", id, (d) => {
       const t = d.tasks.find((t) => t.id === id);
@@ -1405,6 +1465,7 @@ export class WorkspaceStore {
       const s = d.shipments.find((s) => s.id === t.shipmentId);
       if (t.weight) s.weight = t.weight;
       if (t.status === "已交运") {
+        delete t.dispatchFailure;
         s.status = "运输中";
         s.events.unshift({
           at: now(),
@@ -1657,6 +1718,7 @@ export class WorkspaceStore {
     delete order.proxyPrintShortages;
     delete order.proxyPrintType;
     delete order.proxyStockManual;
+    delete order.proxyStockMode;
   }
   deleteInventory(id) {
     return this.commit("删除库存记录", id, (d) => {
