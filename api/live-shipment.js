@@ -35,6 +35,7 @@ export default async function handler(request, response) {
     switch (body.action) {
       case "channels": result = await service.channels(body.provider); break;
       case "syncShipment": result = await service.syncShipment(body.shipmentId, actor); break;
+      case "syncReturnNumbers": result = await service.syncShipment(body.shipmentId, actor, true); break;
       case "refreshTracking": result = await service.refreshTracking(body.shipmentId, actor); break;
       case "cancelLive": result = await service.cancel(body.shipmentId, actor); break;
       case undefined: result = await service.create(body, actor); break;

@@ -63,8 +63,8 @@ test("available proxy-print cards expose item checks and direct print actions", 
     query: "", data: { shipments: [{ id: "SHP-LIVE", orderId: order.id, status: "待交运", live: { provider: "takesend", corpBillid: "TS2612153223349" } }], tasks: [] },
   }, [{ ...order, proxyPrintStatus: "缺货" }]);
   assert.doesNotMatch(missing, /data-action="print-official"/);
-  assert.match(missing, /data-action="refresh-proxy-tracking" data-id="SHP-LIVE"/);
-  assert.match(missing, /data-action="ship-order" data-id="SHP-LIVE"/);
+  assert.doesNotMatch(missing, /刷新物流单号|>发货<|查看详情|打印拣货单|打开仓库任务/);
+  assert.match(live, /刷新物流单号[\s\S]*>发货<[\s\S]*打印拣货单/);
   assert.doesNotMatch(missing, /下载面单/);
   assert.doesNotMatch(missing, /打印演练/);
 });
@@ -181,4 +181,58 @@ test("核算按币种精确合计，排除撤销和演练单，待出账和零�
   assert.equal(rows[3].账单合计, "0.00");
   assert.equal(rows[4].账单合计, undefined);
   assert.equal(rows[4].查费状态, "待核单");
+});
+
+test("人工回填按具体包裹展示尾程，缺号、演练、公司单号和错配任务不能复制", async () => {
+  const data = {
+    orders: [{ id: "O", number: "ETSY-#000123", buyerName: "Anna Ng", recipient: "A <B>",
+      address: "55 West Road", address2: "Room 3", city: "London" }],
+    shipments: [{ id: "A", orderId: "O", tracking: "WAY1", live: { corpBillid: "TS-1" }, carrierSync: { lastMile: "001-LOCAL" } },
+      { id: "B", orderId: "O", tracking: "WAY2", live: { corpBillid: "TS-2" } },
+      { id: "C", orderId: "O", tracking: "DEMO-1" },
+      { id: "D", orderId: "O", live: { corpBillid: "TS-4" }, carrierSync: { lastMile: "TS-4" } },
+      { id: "E", orderId: "OTHER", live: { corpBillid: "TS-5" }, carrierSync: { lastMile: "OTHER-LOCAL" } }],
+    returns: ["A", "B", "C", "D", "E"].map((id) => ({ id, shipmentId: id, orderId: "O", status: "待回填" })),
+  };
+  const ui = Object.assign(Object.create(WorkspaceUI.prototype), { ready: true, store: { data }, query: "etsy-000123" });
+  const html = ui.returns();
+  assert.match(html, /A &lt;B&gt;[\s\S]*001-LOCAL[\s\S]*copy-return" data-id="A"/);
+  assert.equal((html.match(/data-action="copy-return"/g) || []).length, 1);
+  assert.doesNotMatch(html, /OTHER-LOCAL|DEMO-1|confirm-return" data-id="B"/);
+  for (const id of ["B", "C", "D", "E"]) await assert.rejects(ui.action("copy-return", id), /尾程单号/);
+  ui.query = "west road, room 3 london";
+  assert.match(ui.returns(), /001-LOCAL/);
+  ui.query = "anna NG";
+  assert.match(ui.returns(), /001-LOCAL/);
+  ui.query = "WAY2";
+  assert.doesNotMatch(ui.returns(), /001-LOCAL/);
+  assert.match(ui.returns(), /等待尾程单号/);
+});
+
+test("泰嘉运费与其他费用分开核算，保留含附加费的账单总额", () => {
+  const shipment = { live: { provider: "takesend" }, carrierSync: {
+    bill: { currency: "CNY", freight: "0.000", extra: "3.00", total: "3.00" },
+  } };
+  const [row] = freightRows([shipment], []);
+  assert.equal(row.运费, "0.000");
+  assert.equal(row.其他费用, "3.00");
+  assert.equal(row.账单合计, "3.00");
+  assert.match(freightSummary([shipment]), /运费合计.*CNY 0.00/);
+});
+
+test("全部订单分开显示发货、运单和尾程，未取得尾程时保留等待提示", async () => {
+  const order = { id: "O", number: "ETSY-0123", status: "仓库处理中", items: [{ title: "Box", quantity: 1 }] };
+  const shipment = { id: "S", orderId: "O", status: "待交运", tracking: "WAY-123",
+    live: { provider: "takesend", corpBillid: "TS-123" } };
+  const ui = Object.assign(Object.create(WorkspaceUI.prototype), {
+    ready: true, selected: new Set(), store: { data: { shipments: [shipment], presets: [] } },
+  });
+  const pending = ui.orderCards([order]);
+  assert.match(pending, /TS-123[\s\S]*WAY-123[\s\S]*国外尾程单号：[\s\S]*等待物流商返回/);
+  assert.doesNotMatch(pending, /copy-last-mile/);
+  await assert.rejects(ui.action("copy-last-mile", "S"), /尚未取得/);
+  shipment.carrierSync = { lastMile: "00123US" };
+  const ready = ui.orderCards([order]);
+  assert.match(ready, /国外尾程单号：[\s\S]*00123US[\s\S]*copy-last-mile/);
+  assert.doesNotMatch(ready, /等待物流商返回/);
 });

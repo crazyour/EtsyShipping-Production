@@ -841,3 +841,76 @@ test("泰嘉可连续选择短版、长版、短版，按所选尺寸调用模�
   await f.service.label("SHP-SIZE", "100-100");
   assert.equal(papers.at(-1), "SQUARE");
 });
+
+test("待回填按包裹自动同步发货和尾程单号，跨设备限频且不查费，不推进回填", async (t) => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 10).toString("base64");
+  t.after(() => {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  });
+  const requests = [];
+  let mode = "new";
+  const f = fixture(async (url) => {
+    requests.push(url);
+    if (url.endsWith("action=getTransBillidByCorpBillid")) {
+      const tracking = mode === "new" ? "WAY-A" : "WAY-B";
+      const lastMile = mode === "new" ? "000123GB" : "";
+      return new Response(`<GetOrderBillid><Ack>true</Ack>
+        <ReBillidArr><corpbillid>OTHER</corpbillid><billid>WRONG</billid><transbillid>OTHER-LOCAL</transbillid></ReBillidArr>
+        <ReBillidArr><corpbillid>TS1</corpbillid><billid>${tracking}</billid><transbillid>${lastMile}</transbillid></ReBillidArr></GetOrderBillid>`);
+    }
+    if (url.endsWith("action=track")) return new Response(`<TrackService><Ack>true</Ack><Track>
+      <billid>WAY-B</billid><transbillid>${mode === "fallback" ? "NEW-LOCAL" : ""}</transbillid></Track></TrackService>`);
+    throw new Error("不应请求费用、面单或下单接口");
+  });
+  await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN",
+    apiBaseUrl: "http://k5.takesend.com:8180/WebCOrder" }, "admin");
+  const mutate = async (action, args) => (await f.serviceWorkspace.mutate({
+    action, revision: (await f.serviceWorkspace.read()).data.revision, operationId: crypto.randomUUID(), args,
+  }, "admin", true)).result;
+  const { shipmentId } = await mutate("recordLiveShipment", ["ORD-LIVE", f.shipmentValues,
+    { provider: "takesend", corpBillid: "TS1", tracking: "", customerNumber: "REF" }]);
+  const sync = () => f.service.syncShipment(shipmentId, "admin", true);
+  const nextInterval = () => f.values.delete(workspacePrefix() + ":auto-tracking:returns:" + shipmentId);
+  mode = "pending";
+  await sync();
+  const waiting = (await f.serviceWorkspace.read()).data;
+  assert.equal(waiting.shipments[0].tracking, "WAY-B");
+  assert.equal(waiting.shipments[0].carrierSync.lastMile, undefined);
+  assert.equal(waiting.returns.length, 0);
+  assert.deepEqual(await sync(), { skipped: true });
+  assert.equal(requests.length, 2);
+  requests.length = 0;
+  mode = "new";
+  await mutate("shipOrder", [shipmentId, { confirmed: true }]);
+  const before = (await f.serviceWorkspace.read()).data;
+  const ret = before.returns[0];
+  await assert.rejects(mutate("confirmReturn", [ret.id]), /尾程单号/);
+  await Promise.all([sync(), sync()]);
+  const saved = (await f.serviceWorkspace.read()).data;
+  assert.equal(requests.length, 1);
+  assert.equal(saved.shipments[0].tracking, "WAY-A");
+  assert.equal(saved.shipments[0].carrierSync.lastMile, "000123GB");
+  assert.equal(saved.shipments[0].carrierSync.checkedAt, undefined);
+  assert.deepEqual(saved.returns, before.returns);
+  assert.deepEqual(saved.tasks, before.tasks);
+  nextInterval();
+  assert.deepEqual(await sync(), { unchanged: true });
+  assert.equal((await f.serviceWorkspace.read()).data.revision, saved.revision);
+  nextInterval();
+  mode = "pending";
+  await sync();
+  const changed = (await f.serviceWorkspace.read()).data.shipments[0];
+  assert.equal(changed.tracking, "WAY-B");
+  assert.equal(changed.carrierSync.lastMile, undefined);
+  await assert.rejects(mutate("confirmReturn", [ret.id]), /尾程单号/);
+  mode = "fallback";
+  nextInterval();
+  await sync();
+  assert.equal((await f.serviceWorkspace.read()).data.shipments[0].carrierSync.lastMile, "NEW-LOCAL");
+  await mutate("confirmReturn", [ret.id]);
+  nextInterval();
+  assert.deepEqual(await sync(), { skipped: true });
+  assert.ok(requests.every((url) => /action=(getTransBillidByCorpBillid|track)$/.test(url)));
+});

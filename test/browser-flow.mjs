@@ -266,6 +266,7 @@ try {
   await page.screenshot({ path: "test-output/warehouse-dispatch-success.png", fullPage: true });
   console.log("Warehouse flow passed");
   await navigate("returns");
+  await action("return-history");
   const returnId = await page.evaluate(
     (id) =>
       JSON.parse(

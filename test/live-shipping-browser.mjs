@@ -4,20 +4,24 @@ import { sharedFixture, routeWorkspace, exampleOrder } from "./shared-fixture.mj
 import { emptyWorkspace } from "../dist/workspace-sharing.js";
 import { workspacePrefix } from "../lib/shared-workspace.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
 try {
   const context = await browser.newContext();
   const data = emptyWorkspace();
   data.orders.push({ ...exampleOrder, id: "ORD-BROWSER", number: "TEST-01", status: "待选物流",
     craftCategory: "未分类", sku: "BM-01", phone: "15551234567", state: "WA" });
   data.orders.push({ ...exampleOrder, id: "ORD-CUSTOM", number: "CUSTOM-01", status: "待选物流",
-    craftCategory: "未分类", sku: "", country: "GB", address2: "Unit 2", city: "London", postal: "SW1A 1AA",
+    craftCategory: "未分类", sku: "", country: "GB", address2: "Unit 2", city: "London", buyerName: "Sam Walker", postal: "SW1A 1AA",
     product: "Custom wall decor", stockStatus: "缺货" });
   data.customsCategories.push({ id: "C-01", name: "书签", englishName: "Brass bookmark", hsCode: "830629",
     material: "Brass", usage: "Decoration", value: 12, currency: "USD", enabled: true });
   const shared = sharedFixture();
   shared.values.set(workspacePrefix() + ":data", JSON.stringify(data));
   await routeWorkspace(context, shared);
+  let usdRate = "7.00000000";
+  await context.route("**/api/exchange-rates", (route) => route.fulfill({
+    json: { date: "2026-12-16", rates: { USD: usdRate, CNY: "1.00000000" } },
+  }));
   await context.route("**/api/bridge?*", (route) => route.fulfill({ json: { siteAdminConfigured: true, admin: true, userName: "admin" } }));
   await context.route("**/api/logistics", (route) => route.fulfill({ json: { providers: [
     { id: "jiehang", name: "杰航国际", configured: true, fields: [] },
@@ -43,6 +47,13 @@ try {
     if (body.action === "channels") return route.fulfill({ json: { channels: [{ name: "小包", code: "JH001" }] } });
     submitted.push(body);
     const { data } = await shared.service.read();
+    if (body.action === "syncReturnNumbers") {
+      const { result } = await shared.service.mutate({ action: "recordCarrierSync", operationId: crypto.randomUUID(),
+        revision: data.revision, args: [body.shipmentId, data.returns.some((r) => r.shipmentId === body.shipmentId)
+          ? { tracking: "TS-WAY-02", lastMile: "001234567890GB" }
+          : { tracking: "TRACK-UPDATED", lastMile: "000111GB" }] }, "admin", true);
+      return route.fulfill({ json: result });
+    }
     if (body.action === "syncShipment") {
       const checkedAt = new Date().toISOString();
       const { result } = await shared.service.mutate({ action: "recordCarrierSync", operationId: crypto.randomUUID(),
@@ -73,6 +84,7 @@ try {
   });
   const page = await context.newPage();
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { async writeText(value) { window.copied = value; } } });
     window.printCount = 0;
     window.print = () => {
       window.printCount++;
@@ -105,6 +117,8 @@ try {
     }
     await page.check('#workForm [type="checkbox"]');
     await page.getByRole("button", { name: "向" + name + "申请物流单号" }).click();
+    await page.locator('[data-action="toggle-proxy-stock"]').click();
+    await page.locator('[data-action="proxy-stock-filter"][data-id="非库存货|有货"]').click();
     await page.getByRole("button", { name: "打印" + name + "面单" }).first().waitFor();
     assert.equal(submitted.at(-1).provider, id);
     assert.equal("dutyType" in submitted.at(-1).values, id === "fourpx");
@@ -163,6 +177,13 @@ try {
   await printCustom(3);
   assert.ok(await page.evaluate(() => window.printedCanvas > 1000));
   await card.getByText("TRACK-UPDATED", { exact: true }).waitFor();
+  assert.doesNotMatch(await card.innerText(), /刷新物流单号|查看详情|打印拣货单|打开仓库任务/);
+  await page.getByRole("button", { name: "紧凑列表" }).click();
+  assert.equal(await page.locator(".proxy-compact th").count(), 5);
+  assert.equal(await page.locator(".proxy-compact .compact-actions").count(), 0);
+  await page.locator('.proxy-compact [data-action="toggle-proxy-stock"]').click();
+  await page.locator('[data-action="proxy-stock-filter"][data-id="非库存货|有货"]').click();
+  await page.getByRole("button", { name: "图文卡片" }).click();
   await page.fill("#workspaceSearch", "track-updated");
   await Promise.all([
     page.waitForResponse((r) => r.url().includes("/api/workspace?since=")),
@@ -174,7 +195,7 @@ try {
   assert.equal(customQueries, 3);
   await page.getByRole("button", { name: "紧凑列表" }).click();
   const compact = page.locator('.proxy-compact tr[data-order="ORD-CUSTOM"]');
-  assert.match(await compact.innerText(), /英国（GB）[\s\S]*TS-TEST[\s\S]*TRACK-UPDATED[\s\S]*缺货/);
+  assert.match(await compact.innerText(), /英国（GB）[\s\S]*TS-TEST[\s\S]*TRACK-UPDATED[\s\S]*有货/);
   await page.screenshot({ path: "test-output/proxy-compact.png" });
   assert.equal(await compact.getByRole("button", { name: "打印泰嘉面单" }).count(), 0);
   await printCustom(4);
@@ -198,15 +219,30 @@ try {
   assert.equal(submitted.filter((s) => s.provider === "takesend").length, 1);
   await go("orders");
   await page.fill("#workspaceSearch", "TS-TEST");
-  await page.locator(".order-card-shipping").getByText("TRACK-UPDATED", { exact: true }).waitFor();
+  const cardShipping = page.locator(".order-card-shipping");
+  await cardShipping.getByText("TRACK-UPDATED", { exact: true }).waitFor();
+  await cardShipping.getByText("000111GB", { exact: true }).waitFor();
+  assert.equal(await cardShipping.locator("[data-label-size], [data-action=print-official]").count(), 0);
+  await page.locator('.order-card [data-action="order"]').click();
+  await page.locator("#workDialog[open]").waitFor();
+  assert.equal(await page.locator("#workDialog [data-label-size], #workDialog [data-action=print-official]").count(), 0);
+  await page.locator("#workDialog [data-close]").first().click();
+  await cardShipping.getByRole("button", { name: "复制尾程单号" }).click();
+  assert.equal(await page.evaluate(() => window.copied), "000111GB");
+  assert.equal((await shared.service.read()).data.returns.length, 0);
+  await cardShipping.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-output/order-card-last-mile.png" });
   await go("tracking");
   await page.fill("#workspaceSearch", "TS-TEST");
   await page.getByRole("button", { name: "同步物流与费用" }).click();
-  await page.locator("tbody").getByText("CNY 31.59", { exact: true }).waitFor();
-  assert.match(await page.locator(".freight-totals").innerText(), /正式单 1 笔.*已获取账单 1 笔.*CNY 31.59/);
+  await page.locator("tbody").getByText("CNY 28.39", { exact: true }).first().waitFor();
+  assert.match(await page.locator(".freight-totals").innerText(), /正式单 1 笔.*已获取账单 1 笔.*CNY 28.39/);
   await page.screenshot({ path: "test-output/freight-list.png" });
+  await page.locator(".latest-scan summary").click();
+  await page.screenshot({ path: "test-output/etsy-tracking-expanded.png", fullPage: true });
+  assert.match(await page.locator(".latest-scan").innerText(), /London[\s\S]*28.39[\s\S]*其他费用 3.20[\s\S]*31.59/);
   await page.fill("#workspaceSearch", "LOCAL-GB-1234");
-  assert.match(await page.locator("tbody").innerText(), /TRACK-UPDATED[\s\S]*LOCAL-GB-1234[\s\S]*31.59[\s\S]*预计 CNY 30[\s\S]*已交当地派送/);
+  assert.match(await page.locator("tbody").innerText(), /TRACK-UPDATED[\s\S]*LOCAL-GB-1234[\s\S]*28.39[\s\S]*预计 CNY 30[\s\S]*已交当地派送/);
   const [freight] = await Promise.all([
     page.waitForEvent("download"), page.getByRole("button", { name: "导出运费核算表" }).click(),
   ]);
@@ -215,8 +251,8 @@ try {
   assert.match(csv, /TS-TEST.*TRACK-UPDATED.*LOCAL-GB-1234.*"30","CNY","31.59".*其他费用 3.20/);
   assert.doesNotMatch(csv, /BILL1|Example Buyer|Example Street/);
   await page.locator('[data-action="shipment"]').click();
-  const info = page.locator(".carrier-reconciliation");
-  assert.match(await info.innerText(), /LOCAL-GB-1234[\s\S]*31.59[\s\S]*运费 28.39 · 其他费用 3.20[\s\S]*已交当地派送/);
+  const info = page.locator("#workDialog .carrier-reconciliation");
+  assert.match(await info.innerText(), /LOCAL-GB-1234[\s\S]*运费 28.39 · 其他费用 3.20[\s\S]*31.59[\s\S]*已交当地派送/);
   await page.locator("#workDialog").getByRole("button", { name: "同步物流与费用" }).click();
   await info.waitFor();
   await info.scrollIntoViewIfNeeded();
@@ -236,6 +272,57 @@ try {
   assert.equal(afterDispatch.tasks.find((t) => t.shipmentId === customShipment).status, "已交运");
   assert.equal(afterDispatch.returns.filter((r) => r.shipmentId === customShipment).length, 1);
   await page.screenshot({ path: "test-output/dispatch-order.png" });
+  await go("returns");
+  const profitRow = page.locator('[data-profit-order="ORD-CUSTOM"]');
+  await profitRow.getByText("¥84.00", { exact: true }).waitFor();
+  await page.waitForFunction(() => !document.querySelector("#workDialog[open]"));
+  await page.locator(".profit-rate").getByText(/2026-12-16/).waitFor();
+  assert.equal(await page.locator(".profit-table tbody tr").count(), 2);
+  assert.match(await profitRow.innerText(), /USD 12[\s\S]*¥84.00[\s\S]*¥28.39[\s\S]*待补成本/);
+  await page.fill("#workspaceSearch", "Sam Walker");
+  assert.equal(await page.locator(".profit-table tbody tr").count(), 1);
+  await profitRow.getByText("填写成本").click();
+  await page.fill("#field-cost", "21.10");
+  assert.match(await page.locator("#profitPreview").innerText(), /利润 ¥34.51/);
+  await page.screenshot({ path: "test-output/profit-edit.png" });
+  await submit();
+  await profitRow.getByText("¥34.51", { exact: true }).waitFor();
+  const inputs = (await shared.service.read()).data.orders.find((o) => o.id === "ORD-CUSTOM").profitInputs;
+  assert.equal(inputs.cost, "21.10");
+  assert.equal(Number(inputs.rates.USD), 7);
+  await page.fill("#workspaceSearch", "");
+  usdRate = "6.50000000";
+  await page.getByRole("button", { name: "更新汇率" }).click();
+  await page.locator('[data-profit-order="ORD-BROWSER"]').getByText("¥78.00", { exact: true }).waitFor();
+  assert.match(await profitRow.innerText(), /¥34.51/);
+  await page.screenshot({ path: "test-output/profit-orders.png", fullPage: true });
+  await page.getByRole("button", { name: "人工回填记录" }).click();
+  await page.locator(".return-tracking").getByText("001234567890GB").waitFor();
+  assert.match(await page.locator("tbody").innerText(), /Sam Walker[\s\S]*Example Buyer[\s\S]*TS-WAY-02/);
+  await page.fill("#workspaceSearch", "unknown address");
+  assert.equal(await page.locator("tbody tr").count(), 0);
+  for (const term of ["CUSTOM-01", "example street unit 2 london", "example buyer", "Sam Walker"]) {
+    await page.fill("#workspaceSearch", term);
+    assert.equal(await page.locator("tbody tr").count(), 1);
+  }
+  await page.getByRole("button", { name: "复制资料" }).click();
+  assert.equal(await page.evaluate(() => window.copied), "001234567890GB");
+  assert.equal((await shared.service.read()).data.returns[0].status, "待回填");
+  await page.screenshot({ path: "test-output/etsy-return-numbers.png" });
+  await go("tracking");
+  await page.fill("#workspaceSearch", "Sam Walker");
+  assert.match(await page.locator("tbody").innerText(), /TS-TEST[\s\S]*TS-WAY-02[\s\S]*001234567890GB/);
+  assert.equal(submitted.filter((body) => body.action === "syncReturnNumbers").length, 2);
+  await go("returns");
+  await profitRow.getByText("¥34.51", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "人工回填记录" }).click();
+  await page.getByRole("button", { name: "确认已人工填写" }).click();
+  assert.match(await page.locator("#workDialog").innerText(), /001234567890GB/);
+  await submit();
+  await page.locator("tbody").getByText("已回填", { exact: true }).waitFor();
+  await go("orders");
+  await cardShipping.getByText("001234567890GB", { exact: true }).waitFor();
+  assert.equal(submitted.filter((body) => body.action === "syncReturnNumbers").length, 2);
   assert.deepEqual(errors, []);
-  console.log("正式申请默认缺货、人工状态切换、列表移除泰嘉打印和仓库尺寸打印通过");
+  console.log("缺货操作隐藏、有货发货、仓库打印、轨迹运费、尾程自动同步、搜索、成本与利润核算、汇率锁定和人工复制回填通过");
 } finally { await browser.close(); }

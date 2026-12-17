@@ -1,4 +1,5 @@
-import { liveProvider, liveNames, liveName, presetProviderName } from "./live-providers.js";
+import { profitInputs } from "./order-profit.js";
+import { liveProvider, liveNames, liveName, presetProviderName, lastMileNumber } from "./live-providers.js";
 export const STORAGE_KEY = "etsyshipping.workspace.v1";
 export function orderFileIds(order) {
   return [...new Set([
@@ -923,6 +924,7 @@ export class WorkspaceStore {
   }
   saveOrder(values, id) {
     values = { ...values };
+    delete values.profitInputs;
     values.craftCategory = String(values.craftCategory || "未分类").trim();
     const allowDuplicateOrderNumber = !id && values.allowDuplicateOrderNumber === true;
     const overwriteExisting = Boolean(id && values.overwriteExisting === true);
@@ -1032,6 +1034,10 @@ export class WorkspaceStore {
         updatedAt: now(),
         attachments: values.attachments || old?.attachments || [],
       };
+      if (old && old.currency !== order.currency && order.profitInputs) {
+        delete order.profitInputs.received;
+        order.profitInputs.rates = {};
+      }
       if (old) d.orders[d.orders.indexOf(old)] = order;
       else d.orders.unshift(order);
     });
@@ -1066,6 +1072,14 @@ export class WorkspaceStore {
         const o = d.orders.find((o) => o.id === id);
         this.applyReview(d, id, o?.items?.length ? o.items.map((i) => i.sku) : o?.sku);
       }
+    });
+  }
+  saveOrderProfit(id, values) {
+    return this.commit("保存订单成本与汇率", id, (data) => {
+      const order = data.orders.find((o) => o.id === id && !o.archived && o.status !== "已取消");
+      if (!order) throw new Error("订单不存在、已归档或已取消。");
+      order.profitInputs = profitInputs(values);
+      order.updatedAt = now();
     });
   }
   toggleOrderProcessed(id) {
@@ -1255,6 +1269,7 @@ export class WorkspaceStore {
       if (shipment.tracking !== tracking && shipment.carrierSync) {
         delete shipment.carrierSync.lastMile;
         delete shipment.carrierSync.carrier;
+        delete shipment.carrierSync.scans;
       }
       if (route?.fourpxTracking) shipment.live.fourpxTracking = route.fourpxTracking;
       if (route?.lastMile)
@@ -1266,7 +1281,7 @@ export class WorkspaceStore {
     });
   }
   recordCarrierSync(shipmentId, update) {
-    return this.commit("同步物流与费用", shipmentId, (data) => {
+    return this.commit(update.checkedAt ? "同步物流与费用" : "自动同步物流单号与尾程", shipmentId, (data) => {
       const s = data.shipments.find((row) => row.id === shipmentId && row.live && row.status !== "已取消");
       if (!s) throw new Error("未找到有效的正式物流单。");
       const { tracking, fourpxTracking, ...fields } = update;
@@ -1276,6 +1291,7 @@ export class WorkspaceStore {
         s.events.unshift({ at: now(), text: `${liveName(s)}追踪号已更新：${tracking}`, location: s.warehouse });
         delete previous.lastMile;
         delete previous.carrier;
+        delete previous.scans;
       }
       if (fourpxTracking) s.live.fourpxTracking = fourpxTracking;
       if (fields.lastMile && fields.lastMile !== previous.lastMile && !fields.carrier) delete previous.carrier;
@@ -1512,6 +1528,9 @@ export class WorkspaceStore {
       const r = d.returns.find((r) => r.id === id);
       if (!r || r.status === "已回填")
         throw new Error("回填任务不存在或已经完成。");
+      const shipment = d.shipments.find((s) => s.id === r.shipmentId && s.orderId === r.orderId && s.status !== "已取消");
+      if (!shipment || (shipment.live && !lastMileNumber(shipment)))
+        throw new Error("尚未取得该包裹的尾程单号，无法确认回填。");
       r.status = "已回填";
       r.at = now();
       r.actor = this.actor;

@@ -171,6 +171,10 @@ dialog.wide { width: min(1100px, calc(100vw - 32px)); }
 }
 .proxy-carrier-row + .proxy-print-products { margin-top: 0; }
 .order-card-shipping { margin: 0 1rem; }
+.order-card-shipping .carrier-identifiers { display: grid; gap: 3px; }
+.carrier-tail .last-mile { display: inline; }
+.order-card-shipping .carrier-tail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.order-card-shipping .carrier-tail .action-button { color: var(--blue); min-height: 26px; padding: 2px 7px; font-size: 12px; }
 .order-detail-section > .carrier-summary { margin: 1rem; }
 .carrier-summary { min-width: 0; overflow-wrap: anywhere; color: #163d78; }
 .carrier-identifiers { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 3px; }
@@ -242,3 +246,9 @@ dialog.wide { width: min(1100px, calc(100vw - 32px)); }
   .item-editor-preview { grid-template-columns: 72px minmax(0, 1fr); gap: .75rem; }
   .item-editor-preview > .action-button { grid-column: 1/-1; width: 100%; }
 }
+
+.proxy-compact.missing-stock table { min-width: 620px; }
+.proxy-compact.missing-stock th:nth-child(1) { width: 20%; }
+.proxy-compact.missing-stock th:nth-child(2) { width: 24%; }
+.proxy-compact.missing-stock th:nth-child(3) { width: 15%; }
+.proxy-compact.missing-stock th:last-child { width: 95px; }

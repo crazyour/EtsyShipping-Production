@@ -1833,3 +1833,54 @@ dialog::backdrop {
 .order-card-images figure > .action-button { margin-top: 6px; max-width: 100%; white-space: normal; font-size: 11px; padding: 5px; }
 .warehouse-outcomes { margin-top: 8px; }
 .warehouse-outcomes button { font-weight: 600; }
+
+.shipping-numbers, .return-tracking { min-width: 164px; }
+.last-mile {
+  display: block;
+  color: #163d78;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.return-tracking .row-actions:not(:empty) { margin-top: 6px; }
+.latest-scan { min-width: 155px; }
+.latest-scan summary {
+  margin-top: 6px;
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+}
+tr:has(.latest-scan details[open]) > td { vertical-align: top; }
+.latest-scan .carrier-reconciliation {
+  margin: 8px 0 0;
+  padding: 10px;
+  min-width: 220px;
+  max-height: 380px;
+  overflow: auto;
+}
+.latest-scan .carrier-reconciliation h3 { font-size: 12px; }
+.latest-scan .detail-grid { grid-template-columns: auto minmax(0, 1fr); gap: 6px 8px; }
+.latest-scan .timeline { padding-left: 0; margin-left: 2px; }
+
+.profit-rate, .profit-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.profit-rate { margin-left: auto; color: var(--muted); font-size: 12px; }
+.profit-rate .action-button { font-size: 12px; }
+.profit-summary { padding: 12px 16px; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.profit-value { color: var(--teal); font-size: 14px; white-space: nowrap; }
+.profit-value.loss { color: var(--red); }
+.profit-summary .profit-value { font-size: 18px; }
+.profit-table table { min-width: 805px; font-variant-numeric: tabular-nums; }
+.profit-table :is(th,td):nth-child(n+2):nth-child(-n+6) { text-align: right; }
+.profit-table td:not(:first-child) { white-space: nowrap; }
+.profit-table .cell-link { font-size: 12px; }
+.profit-table td:first-child .cell-link { overflow-wrap: anywhere; text-align: left; font-weight: 600; }
+.profit-note { padding: 12px 16px; margin: 0; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+.profit-preview { padding: 12px; background: #eff6ff; color: #163d78; font-weight: 600; font-variant-numeric: tabular-nums; }

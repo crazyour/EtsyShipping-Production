@@ -2,6 +2,7 @@ import http from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import exchangeRates from "./api/exchange-rates.js";
 import bridge from "./api/bridge.js";
 import workspace from "./api/workspace.js";
 import logistics from "./api/logistics.js";
@@ -50,6 +51,7 @@ http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://${HOST}:${PORT}`);
     if (url.pathname === "/api/pdf_extract") return await extractLocally(request, response);
+    if (url.pathname === "/api/exchange-rates") return await exchangeRates(request, response);
     if (url.pathname === "/api/bridge") return await bridge(request, response);
     if (url.pathname === "/api/workspace") return await workspace(request, response);
     if (url.pathname === "/api/logistics") return await logistics(request, response);

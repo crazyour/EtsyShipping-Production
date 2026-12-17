@@ -12,6 +12,22 @@ export const presetProviderName = (preset) =>
 export const liveName = (shipment) => liveNames[shipment?.live?.provider] || "物流商";
 export const liveBillName = (shipment) => liveName(shipment) + (shipment?.live?.provider === "fourpx" ? "委托单号" : "公司单号");
 
+// Only the carrier's explicit last-mile field is suitable for Etsy.
+export function lastMileNumber(shipment) {
+  const number = String(shipment?.carrierSync?.lastMile ?? "").trim();
+  if (!shipment?.live || shipment.status === "已取消" || !number || /^DEMO-/i.test(number)) return "";
+  if ([shipment.live.corpBillid, shipment.live.fourpxTracking].some((id) =>
+    id && String(id).trim().toUpperCase() === number.toUpperCase())) return "";
+  return number;
+}
+
+// Dispatch starts a new lookup window even if the warehouse queried just before handoff.
+export function numberSyncStage(shipment, task) {
+  if (!shipment?.live || shipment.status === "已取消") return "";
+  if (task) return task.orderId === shipment.orderId && task.status === "待回填" ? "returns" : "";
+  return shipment.status === "待交运" && (!shipment.tracking || !lastMileNumber(shipment)) ? "warehouse" : "";
+}
+
 // Exact addition of amounts in one currency. Preserve up to six decimal places.
 function moneyUnits(value) {
   const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
