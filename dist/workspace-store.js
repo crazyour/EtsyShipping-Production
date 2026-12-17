@@ -181,6 +181,30 @@ function inventoryMatches(data, order) {
 export function proxyPrintTypeOf(data, order) {
   return inventoryMatches(data, order).every(Boolean) ? "库存货" : "非库存货";
 }
+function orderInventoryCheck(data, order) {
+  const items = order.items?.length ? order.items : [{ sku: order.sku, quantity: order.quantity }];
+  const requirements = new Map();
+  let allSkusPresent = true;
+  let invalidQuantity = false;
+  for (const item of items) {
+    const sku = String(item.sku || "").trim();
+    const quantity = Number(item.quantity);
+    if (!sku) { allSkusPresent = false; continue; }
+    if (!Number.isInteger(quantity) || quantity <= 0) { invalidQuantity = true; continue; }
+    requirements.set(sku, (requirements.get(sku) || 0) + quantity);
+  }
+  const shortages = [];
+  if (!allSkusPresent) shortages.push("有商品未填写 SKU");
+  if (invalidQuantity) shortages.push("有商品数量无效");
+  for (const [sku, quantity] of requirements) {
+    const inventory = data.inventory.find((row) => row.sku === sku);
+    if (!inventory) shortages.push(`${sku} 未建立库存`);
+    else if (Number(inventory.quantity) < quantity)
+      shortages.push(`${sku} 需要 ${quantity}，当前 ${inventory.quantity}`);
+  }
+  if (!requirements.size) shortages.push("订单没有可核对的 SKU");
+  return { requirements, shortages };
+}
 function syncPdfOrderNumbers(data) {
   for (const order of data.orders) {
     if (order.sourceType === "pdf" && typeof order.externalId === "string" && order.externalId.trim())
@@ -257,6 +281,11 @@ function syncOrderDefaults(data) {
       order.amountBasis = "subtotal";
     }
     if (!Object.hasOwn(order, "stockStatus")) order.stockStatus = "有货";
+    if (order.sourceType === "pdf" && order.status === "待复核" && order.source?.confirmedAt &&
+        !orderInventoryCheck(data, order).shortages.length) {
+      order.stockStatus = "有货";
+      order.status = "待选物流";
+    }
     if (!String(order.craftCategory || "").trim()) order.craftCategory = "未分类";
     if (order.proxyPrintStatus !== undefined && !Object.hasOwn(order, "proxyPrintType"))
       order.proxyPrintType = proxyPrintTypeOf(data, order);
@@ -1031,6 +1060,10 @@ export class WorkspaceStore {
         updatedAt: now(),
         attachments: values.attachments || old?.attachments || [],
       };
+      if (order.sourceType === "pdf" && order.source?.confirmedAt) {
+        order.stockStatus = orderInventoryCheck(d, order).shortages.length ? "缺货" : "有货";
+        if (order.stockStatus === "有货") order.status = "待选物流";
+      }
       if (old && old.currency !== order.currency && order.profitInputs) {
         delete order.profitInputs.received;
         order.profitInputs.rates = {};
@@ -1089,23 +1122,7 @@ export class WorkspaceStore {
     });
   }
   reserveOrderInventory(data, order) {
-    const items = order.items?.length ? order.items : [{ sku: order.sku, quantity: order.quantity }];
-    const requirements = new Map();
-    let allSkusPresent = true;
-    for (const item of items) {
-      const sku = String(item.sku || "").trim();
-      if (!sku) { allSkusPresent = false; continue; }
-      requirements.set(sku, (requirements.get(sku) || 0) + Number(item.quantity));
-    }
-    const shortages = [];
-    if (!allSkusPresent) shortages.push("有商品未填写 SKU");
-    for (const [sku, quantity] of requirements) {
-      const inventory = data.inventory.find((row) => row.sku === sku);
-      if (!inventory) shortages.push(`${sku} 未建立库存`);
-      else if (Number(inventory.quantity) < quantity)
-        shortages.push(`${sku} 需要 ${quantity}，当前 ${inventory.quantity}`);
-    }
-    if (!requirements.size) shortages.push("订单没有可核对的 SKU");
+    const { requirements, shortages } = orderInventoryCheck(data, order);
     const deductions = [];
     if (!shortages.length) {
       for (const [sku, quantity] of requirements) {

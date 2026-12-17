@@ -1094,7 +1094,9 @@ export class WorkspaceUI {
     const values = { ...baseValues, items: (baseValues.items?.length ? baseValues.items : orderItems(baseValues)).map((item) => ({ ...item })) };
     const multi = Array.isArray(values.items);
     const pdfOrder = values.sourceType === "pdf";
-    const definitions = this.orderFields().filter((f) => !multi || !["product", "quantity", "sku", "variation", "customization"].includes(f.key));
+    const definitions = this.orderFields().filter((f) =>
+      (!multi || !["product", "quantity", "sku", "variation", "customization"].includes(f.key)) &&
+      (!pdfOrder || f.key !== "stockStatus"));
     const storeField = definitions.find((f) => f.key === "store");
     if (values.sourceType === "pdf") Object.assign(storeField, { type: "text" });
     const issues = values.source?.issues || [];
@@ -1102,7 +1104,7 @@ export class WorkspaceUI {
     const moneyFields = [field("itemTotal", "商品原价合计", "number", { min: 0 }), field("discount", "折扣金额（正数）", "number", { min: 0 }), field("shippingTotal", "运费（Shipping total）", "number", { min: 0 }), field("subtotal", "Subtotal（不含平台代扣税）", "number", { min: 0 }), field("tax", "平台代扣税（Tax）", "number", { min: 0 }), field("deliveryFee", "配送附加费", "number", { min: 0 }), field("orderTotal", "买家支付总额（Order total）", "number", { min: 0 }), field("orderedAt", "下单日期", "date")];
     const pendingUploads = new Map(), previewUrls = new Map();
     this.dialogForm(overwriteExisting ? "覆盖已有订单" : row ? "编辑订单" : pdfOrder ? "核对 PDF 订单" : "手工新建订单",
-      `${overwriteExisting ? '<div class="validation-summary" role="alert"><strong>即将覆盖已有订单。</strong><p>请核对本次上传内容。保存后保留原订单内部编号，但订单资料、商品与附件会替换，并重新进入待复核。</p></div>' : ""}<p class="notice">核对后保存到${this.store.cloud ? "云端共享工作区，同一管理员账号的其他设备可查看" : "当前浏览器"}。保存后进入待复核；SKU 可留空。</p>
+      `${overwriteExisting ? '<div class="validation-summary" role="alert"><strong>即将覆盖已有订单。</strong><p>请核对本次上传内容。保存后保留原订单内部编号，并按库存重新分配到待选择物流或待复核。</p></div>' : ""}<p class="notice">核对后保存到${this.store.cloud ? "云端共享工作区，同一管理员账号的其他设备可查看" : "当前浏览器"}。${pdfOrder ? "保存时按整单 SKU 和数量核对库存：库存充足直接进入「待选择物流」，否则进入「待复核」；此时不会扣库存。" : "保存后进入待复核；SKU 可留空。"}</p>
       ${issues.length ? `<div class="validation-summary" role="status"><strong>请对照原 PDF 检查</strong><ul>${issues.map((i) => `<li>${esc(i.message)}</li>`).join("")}</ul></div>` : ""}
       ${fields(definitions, values)}
       ${multi ? `<h3>商品明细</h3><div id="itemEditors">${values.items.map((item, index) => this.itemEditor(item, index, source)).join("")}</div><button type="button" class="action-button" id="addOrderItem">添加商品</button>
@@ -1132,7 +1134,9 @@ export class WorkspaceUI {
         delete corrected.sourceConfirmed;
         const save = async (allowDuplicateOrderNumber = false, targetId = id, overwrite = overwriteExisting) => {
           const saved = await this.store.saveOrder({ ...corrected, ...(allowDuplicateOrderNumber ? { allowDuplicateOrderNumber: true } : {}), ...(overwrite ? { overwriteExisting: true } : {}) }, targetId);
-          this.toast(overwrite ? "已有订单已覆盖，等待重新复核" : "订单已保存，等待复核");
+          const next = this.data.orders.find((order) => order.id === saved);
+          this.toast(next?.status === "待选物流" ? "订单已保存，库存充足，可直接选择物流" :
+            overwrite ? "已有订单已覆盖，等待重新复核" : "订单已保存，等待复核");
           this.selection = saved;
           afterSave?.(saved);
         };

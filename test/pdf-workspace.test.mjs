@@ -108,6 +108,49 @@ test("PDF review marks the order in stock only when every SKU has sufficient inv
   assert.equal(draftFromExtraction({ ...extracted(), items: [...extracted().items, { ...extracted().items[0], quantity: 1 }] }, source, {}, [], inventory).stockStatus, "缺货", "repeated SKUs use the combined quantity");
   assert.equal(draftFromExtraction({ ...extracted(), items: [{ ...extracted().items[0], sku: "" }] }, source, {}, [], inventory).stockStatus, "缺货");
 });
+test("已核对的 PDF 现货订单保存后直达待选择物流，制单时才扣库存", () => {
+  const store = new WorkspaceStore(memory());
+  store.saveCatalog("inventory", { sku: "LD-443-6-bells", quantity: 4 });
+  store.saveCatalog("inventory", { sku: "LD-389- ring bells", quantity: 3 });
+  const draft = draftFromExtraction(extracted(), { ...source, confirmedAt: "2026-12-17T00:00:00.000Z" }, {}, [], store.data.inventory);
+  draft.stockStatus = "缺货"; // Saved inventory, not a stale form value, decides the route.
+  const id = store.saveOrder(draft);
+  const saved = store.data.orders.find((row) => row.id === id);
+  assert.equal(saved.status, "待选物流");
+  assert.equal(saved.stockStatus, "有货");
+  assert.throws(() => store.review(id), /仅待复核/);
+  assert.deepEqual(store.data.inventory.filter((row) => row.sku.startsWith("LD-")).map((row) => row.quantity), [4, 3]);
+  const shipment = store.createShipment(id, shipmentValues(store, 100));
+  assert.equal(shipment.stockStatus, "有货");
+  assert.equal(shipment.proxyPrintType, "库存货");
+  assert.equal(shipment.deductions.reduce((sum, row) => sum + row.quantity, 0), 7);
+});
+test("未经上传表单确认的 PDF 草稿仍停留待复核", () => {
+  const store = new WorkspaceStore(memory());
+  store.saveCatalog("inventory", { sku: "LD-443-6-bells", quantity: 4 });
+  store.saveCatalog("inventory", { sku: "LD-389- ring bells", quantity: 3 });
+  const id = store.saveOrder(draftFromExtraction(extracted(), source, {}, [], store.data.inventory));
+  assert.equal(store.data.orders.find((row) => row.id === id).status, "待复核");
+});
+test("PDF 保存时重核整单数量，缺货仍待复核；旧已核对现货单自动转入待选物流", () => {
+  const storage = memory(), store = new WorkspaceStore(storage);
+  store.saveCatalog("inventory", { sku: "LD-443-6-bells", quantity: 4 });
+  store.saveCatalog("inventory", { sku: "LD-389- ring bells", quantity: 2 });
+  const confirmed = { ...source, confirmedAt: "2026-12-17T00:00:00.000Z" };
+  const staleDraft = draftFromExtraction(extracted(), confirmed, {}, [], [
+    { sku: "LD-443-6-bells", quantity: 4 }, { sku: "LD-389- ring bells", quantity: 3 },
+  ]);
+  assert.equal(staleDraft.stockStatus, "有货");
+  const id = store.saveOrder(staleDraft);
+  assert.equal(store.data.orders.find((row) => row.id === id).status, "待复核");
+  assert.equal(store.data.orders.find((row) => row.id === id).stockStatus, "缺货");
+  const second = store.data.inventory.find((row) => row.sku === "LD-389- ring bells");
+  store.saveCatalog("inventory", { sku: second.sku, quantity: 3 }, second.id);
+  const loaded = new WorkspaceStore(storage);
+  assert.equal(loaded.data.orders.find((row) => row.id === id).status, "待选物流");
+  assert.equal(loaded.data.orders.find((row) => row.id === id).stockStatus, "有货");
+  assert.equal(loaded.data.inventory.find((row) => row.sku === second.sku).quantity, 3);
+});
 test("overwriting a duplicate PDF order keeps its internal ID and replaces its data", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const first = draftFromExtraction(extracted(), source, { pic1: "IMG-OLD" });

@@ -82,7 +82,7 @@ try {
   assert.match(await page.locator(".pdf-order-card").innerText(), /2 种商品 · 7 件/);
   await page.screenshot({ path: "test-output/pdf-extracted-desktop.png", fullPage: true });
   await page.locator('[data-action="pdf-review"]').click();
-  assert.equal(await page.locator("#field-stockStatus").inputValue(), "缺货", "PDF review defaults inventory status to out of stock");
+  assert.equal(await page.locator("#field-stockStatus").count(), 0, "PDF stock status is checked when saving");
   await page.locator(".order-item-editor").first().waitFor();
   assert.equal(await page.locator("#field-craftCategory").inputValue(), "未分类");
   assert.equal(await page.locator(".order-item-editor").count(), 2);
@@ -139,7 +139,6 @@ try {
   await page.locator(".pdf-job").last().locator('[data-action="pdf-review"]').click();
   await page.getByRole("heading", { name: "覆盖已有订单", exact: true }).waitFor();
   await page.locator("#field-craftCategory").selectOption("未分类");
-  await page.locator("#field-stockStatus").selectOption("缺货");
   await page.locator('[name="sourceConfirmed"]').check();
   await page.getByRole("button", { name: "确认覆盖订单", exact: true }).click();
   await page.locator("#workDialog[open]").waitFor({ state: "hidden" });
