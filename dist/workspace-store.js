@@ -181,9 +181,6 @@ function inventoryMatches(data, order) {
 export function proxyPrintTypeOf(data, order) {
   return inventoryMatches(data, order).every(Boolean) ? "库存货" : "非库存货";
 }
-// A custom item outside the inventory ledger has no quantity to reserve.
-// Mixed orders still need the normal whole-order inventory check.
-const outsideInventory = (data, order) => !inventoryMatches(data, order).some(Boolean);
 function syncPdfOrderNumbers(data) {
   for (const order of data.orders) {
     if (order.sourceType === "pdf" && typeof order.externalId === "string" && order.externalId.trim())
@@ -1163,9 +1160,7 @@ export class WorkspaceStore {
       )
         throw new Error("该物流方案不支持订单目的国。");
       const shipmentId = uid("SHP");
-      const { stockStatus, proxyPrintType, deductions, shortages } = live
-        ? { stockStatus: "缺货", proxyPrintType: "非库存货", deductions: [], shortages: [] }
-        : this.reserveOrderInventory(d, o);
+      const { stockStatus, proxyPrintType, deductions, shortages } = this.reserveOrderInventory(d, o);
       const shipment = {
         id: shipmentId,
         orderId,
@@ -1228,13 +1223,13 @@ export class WorkspaceStore {
       o.proxyPrintStatus = stockStatus;
       o.proxyPrintType = proxyPrintType;
       o.proxyStockManual = false;
-      if (live) o.proxyStockMode = "manual";
+      if (live && proxyPrintType === "非库存货") o.proxyStockMode = "manual";
       else delete o.proxyStockMode;
       o.proxyPrintQueuedAt = now();
       o.proxyPrintShipmentId = shipmentId;
       if (deductions.length) o.inventoryReservation = { shipmentId, items: deductions };
       else delete o.inventoryReservation;
-      if (shortages.length) o.proxyPrintShortages = shortages;
+      if (shortages.length && !(live && proxyPrintType === "非库存货")) o.proxyPrintShortages = shortages;
       else delete o.proxyPrintShortages;
       o.updatedAt = now();
       return { shipmentId, stockStatus, proxyPrintType, deductions, shortages };
@@ -1304,14 +1299,15 @@ export class WorkspaceStore {
   refreshProxyPrint() {
     return this.commit("刷新代打单", "缺货订单", (d) => {
       const orders = d.orders
-        .filter((order) => !order.archived && order.proxyPrintStatus === "缺货" && order.proxyStockMode !== "manual")
+        .filter((order) => !order.archived && order.proxyPrintStatus === "缺货" &&
+          (proxyPrintTypeOf(d, order) === "库存货" || (!order.proxyStockManual && order.proxyStockMode !== "manual")))
         .sort((a, b) => String(a.proxyPrintQueuedAt || "").localeCompare(String(b.proxyPrintQueuedAt || "")));
       let moved = 0, deducted = 0;
       for (const order of orders) {
         const result = this.reserveOrderInventory(d, order);
         order.proxyPrintType = result.proxyPrintType;
-        if (order.proxyStockManual && outsideInventory(d, order)) delete order.proxyPrintShortages;
-        else order.proxyPrintShortages = result.shortages;
+        order.proxyPrintShortages = result.shortages;
+        if (result.proxyPrintType === "库存货") delete order.proxyStockMode;
         if (result.stockStatus !== "有货") continue;
         const shipmentId = order.proxyPrintShipmentId || d.shipments.find((shipment) => shipment.orderId === order.id && shipment.status !== "已取消")?.id;
         if (!shipmentId) {
@@ -1324,6 +1320,7 @@ export class WorkspaceStore {
         }
         order.stockStatus = "有货";
         order.proxyPrintStatus = "有货";
+        delete order.proxyStockMode;
         order.proxyPrintShipmentId = shipmentId;
         order.inventoryReservation = { shipmentId, items: result.deductions };
         delete order.proxyPrintShortages;

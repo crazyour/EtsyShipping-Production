@@ -69,6 +69,27 @@ test("available proxy-print cards expose item checks and direct print actions", 
   assert.doesNotMatch(missing, /打印演练/);
 });
 
+test("代打单打开时自动重核旧版错分的正式库存订单", async () => {
+  const order = { id: "ORDER-1", items: [{ sku: "SKU-1", quantity: 1 }],
+    proxyPrintStatus: "缺货", proxyPrintType: "非库存货", proxyStockMode: "manual", proxyStockManual: false };
+  let calls = 0, renders = 0;
+  const data = { orders: [order], inventory: [{ sku: "SKU-1", quantity: 2 }] };
+  const ui = Object.assign(Object.create(WorkspaceUI.prototype), {
+    active: true, ready: true, page: "proxyPrint", generation: 1, dialog: { open: false },
+    store: { data, async refreshProxyPrint() {
+      calls++;
+      order.proxyPrintStatus = "有货";
+      order.proxyPrintType = "库存货";
+      return { moved: 1 };
+    } },
+    render() { renders++; }, toast() {},
+  });
+  await ui.autoRefreshProxyInventory();
+  await ui.autoRefreshProxyInventory();
+  assert.equal(calls, 1);
+  assert.equal(renders, 1);
+});
+
 test("泰嘉打印按钮取得官方文件后直接唤起浏览器打印", async () => {
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;

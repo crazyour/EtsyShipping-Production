@@ -470,10 +470,74 @@ test("removed administration preserves legacy data without exposing retired muta
   assert.throws(() => s.validate(broken), /引用/);
 });
 
-test("正式单默认非库存缺货，刷新和重新读取保持人工选择，纠正旧版自动有货", () => {
+test("正式单按 SKU 库存自动进入有货，并在撤单时返还库存", () => {
+  const store = new WorkspaceStore(memory());
+  const inventory = store.data.inventory.find((row) => row.sku === "BM-01");
+  store.saveCatalog("inventory", { sku: "BM-01", quantity: 3, imageFileId: inventory.imageFileId }, inventory.id);
+  const id = store.saveOrder({ ...order, externalId: "LIVE-STOCK" });
+  store.review(id, "BM-01");
+  const values = shipmentValues(store, { preset: "P-TS-UK_V" });
+  const live = { provider: "takesend", corpBillid: "CORP-STOCK", tracking: "" };
+  const result = store.recordLiveShipment(id, values, live);
+  assert.equal(result.stockStatus, "有货");
+  assert.equal(result.proxyPrintType, "库存货");
+  assert.deepEqual(result.deductions, [{ sku: "BM-01", quantity: 2 }]);
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 1);
+  assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, "有货");
+  assert.equal(store.data.orders.find((row) => row.id === id).proxyStockMode, undefined);
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
+  store.cancelLiveShipment(result.shipmentId, live.corpBillid, "退回");
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 3);
+});
+
+test("多商品正式单须全部数量充足，刷新后才整单预留库存", () => {
+  const store = new WorkspaceStore(memory());
+  const bm = store.data.inventory.find((row) => row.sku === "BM-01");
+  store.saveCatalog("inventory", { sku: "BM-01", quantity: 4, imageFileId: bm.imageFileId }, bm.id);
+  store.saveCatalog("inventory", { sku: "WITCH-02", quantity: 2 });
+  const id = store.saveOrder({ ...order, externalId: "LIVE-MULTI", items: [
+    { title: "商品一", sku: "BM-01", quantity: 4, unitPrice: 10 },
+    { title: "商品二", sku: "WITCH-02", quantity: 3, unitPrice: 10 },
+  ] });
+  store.review(id, ["BM-01", "WITCH-02"]);
+  const result = store.recordLiveShipment(id, shipmentValues(store, { preset: "P-TS-UK_V" }),
+    { provider: "takesend", corpBillid: "CORP-MULTI", tracking: "" });
+  assert.equal(result.proxyPrintType, "库存货");
+  assert.equal(result.stockStatus, "缺货");
+  assert.deepEqual(result.deductions, []);
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 4);
+  assert.equal(store.data.inventory.find((row) => row.sku === "WITCH-02").quantity, 2);
+  const second = store.data.inventory.find((row) => row.sku === "WITCH-02");
+  store.saveCatalog("inventory", { sku: "WITCH-02", quantity: 3 }, second.id);
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 1, moved: 1, deducted: 7 });
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 0);
+  assert.equal(store.data.inventory.find((row) => row.sku === "WITCH-02").quantity, 0);
+});
+
+test("旧版正式单补齐库存后刷新进入库存货有货", () => {
+  const store = new WorkspaceStore(memory());
+  const inventory = store.data.inventory.find((item) => item.sku === "BM-01");
+  store.saveCatalog("inventory", { sku: "BM-01", quantity: 0, imageFileId: inventory.imageFileId }, inventory.id);
+  const id = store.saveOrder({ ...order, externalId: "LIVE-RECOVER" });
+  store.review(id, "BM-01");
+  const result = store.recordLiveShipment(id, shipmentValues(store, { preset: "P-TS-UK_V" }),
+    { provider: "takesend", corpBillid: "CORP-RECOVER", tracking: "" });
+  assert.equal(result.stockStatus, "缺货");
+  store.data.orders.find((item) => item.id === id).proxyStockMode = "manual";
+  store.saveCatalog("inventory", { sku: "BM-01", quantity: 2, imageFileId: inventory.imageFileId }, inventory.id);
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 1, moved: 1, deducted: 2 });
+  const row = store.data.orders.find((item) => item.id === id);
+  assert.equal(row.proxyPrintType, "库存货");
+  assert.equal(row.proxyPrintStatus, "有货");
+  assert.equal(row.proxyStockMode, undefined);
+  assert.equal(store.data.inventory.find((item) => item.sku === "BM-01").quantity, 0);
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
+});
+
+test("无库存 SKU 的正式单保持人工选择，纠正旧版自动有货", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
   const id = store.saveOrder({ ...order, externalId: "CUSTOM" });
-  store.review(id, "BM-01");
+  store.review(id, "NO-STOCK-SKU");
   const values = shipmentValues(store, { preset: "P-TS-UK_V" });
   const live = { provider: "takesend", corpBillid: "CORP1", tracking: "" };
   const before = structuredClone(store.data.inventory);

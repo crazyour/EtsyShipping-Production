@@ -15,6 +15,7 @@ import {
   now,
   uid,
   normalizePlatformOrderNumber,
+  proxyPrintTypeOf,
 } from "./workspace-store.js";
 import { LabelCache } from "./label-cache.js";
 import { CloudWorkspaceStore } from "./cloud-workspace.js";
@@ -425,6 +426,7 @@ export class WorkspaceUI {
       if (generation !== this.generation) return;
       this.ready = true;
       this.render();
+      this.autoRefreshProxyInventory();
       this.autoSyncNumbers();
       if (this.store.cloud) this.syncTimer = setInterval(() => {
         if (!document.hidden && !this.dialog.open && !this.store.busy) this.refreshShared().then(() => this.autoSyncNumbers()).catch(() => {});
@@ -527,7 +529,10 @@ export class WorkspaceUI {
       }
       const hadError = this.syncError;
       this.syncError = "";
-      if (changed || hadError) this.renderKeepingSearch();
+      if (changed || hadError) {
+        this.renderKeepingSearch();
+        this.autoRefreshProxyInventory();
+      }
     } catch (e) {
       if (generation !== this.generation) return;
       this.syncError = e.message;
@@ -591,9 +596,30 @@ export class WorkspaceUI {
     this.pageNumber = 1;
     this.selected.clear();
     this.render();
+    this.autoRefreshProxyInventory();
     this.autoSyncNumbers();
     if (page === "logistics" && this.apiAdmin && !this.logisticsLoaded && !this.logisticsLoading)
       this.loadLogisticsProviders();
+  }
+  async autoRefreshProxyInventory() {
+    if (!this.active || !this.ready || this.page !== "proxyPrint" || this.recheckingProxy ||
+        this.store.busy || this.dialog.open) return;
+    const hasLegacyInventoryOrder = this.data.orders.some((order) =>
+      !order.archived && order.proxyPrintStatus === "缺货" && !order.proxyStockManual &&
+      order.proxyStockMode === "manual" && proxyPrintTypeOf(this.data, order) === "库存货");
+    if (!hasLegacyInventoryOrder) return;
+    const generation = this.generation;
+    this.recheckingProxy = true;
+    try {
+      const result = await this.store.refreshProxyPrint();
+      if (generation !== this.generation) return;
+      this.render();
+      if (result.moved) this.toast(`${result.moved} 笔订单已按库存转为有货`);
+    } catch (error) {
+      if (generation === this.generation) this.toast(`库存自动核对失败：${error.message}`);
+    } finally {
+      this.recheckingProxy = false;
+    }
   }
   render() {
     if (!this.active) return;
@@ -999,7 +1025,7 @@ export class WorkspaceUI {
         ? `${selectedStatus || "全部状态"} · 状态由库存 SKU 和数量自动核对`
         : "按库存 SKU 匹配结果显示库存货与非库存货";
     return this.heading("代打单", btn(this.compactProxy ? "图文卡片" : "紧凑列表", "toggle-proxy-layout") + btn("刷新代打单", "refresh-proxy-print", "", true)) +
-      `<div class="notice proxy-stock-rule">申请单号后进入「非库存货 · 缺货」，到货后请手动标记为有货；刷新代打单不会自动更改此类订单的库存状态。泰嘉面单请到「仓库任务」中打印。</div><div class="orders-layout proxy-print-layout">${filters}${this.panel(
+      `<div class="notice proxy-stock-rule">有完整 SKU 的订单按整单数量核对库存，充足时自动进入「库存货 · 有货」并预留库存；非库存货可手动切换有货／缺货。泰嘉面单请到「仓库任务」中打印。</div><div class="orders-layout proxy-print-layout">${filters}${this.panel(
         "代打单列表",
         this.toolbar(`<span class="muted" role="status" aria-live="polite">${esc(description)} · 共 ${rows.length} 笔</span>`) + this.proxyPrintOrders(rows),
       )}</div>`;
@@ -2597,7 +2623,7 @@ export class WorkspaceUI {
       case "refresh-proxy-print":
         this.confirm(
           "刷新代打单",
-          "正式物流订单的有货／缺货状态由人工切换，本次刷新不会更改。演练缺货订单仍按 SKU 重新核对库存，整单充足时转为有货并扣减数量；已在有货中的订单不会重复扣减。",
+          "系统会重新核对缺货订单的全部 SKU 和数量；库存充足时转为有货并预留对应库存。仍不匹配库存的非库存货保持人工状态，已有货订单不会重复扣减。",
           async () => {
             const result = await this.store.refreshProxyPrint();
             this.toast(result.moved

@@ -131,7 +131,9 @@ test("正式下单发送一次并回写真实单号", async () => {
     const saved = JSON.parse(f.values.get(`${workspacePrefix()}:data`));
     assert.equal(saved.shipments[0].tracking, "TR1");
     assert.equal(saved.shipments[0].live.corpBillid, "CORP1");
-    assert.equal(saved.inventory.find((row) => row.sku === "BM-01").quantity, 100);
+    assert.equal(saved.inventory.find((row) => row.sku === "BM-01").quantity, 99);
+    assert.equal(saved.orders[0].proxyPrintStatus, "有货");
+    assert.equal(saved.orders[0].proxyPrintType, "库存货");
     assert.equal(saved.shipments[0].events[0].text, "已向泰嘉正式提交订单");
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
@@ -620,7 +622,7 @@ test("杰航按快件 JSON 提交并匹配公司单号，按支持的纸张打�
   assert.equal(f.calls.at(-2).payload.PrintPaper, "LABEL");
   await assert.rejects(f.service.cancel(shipmentId, "admin"), /匹配/);
   assert.equal(f.snapshot().orders[0].status, "仓库处理中");
-  assert.equal(f.snapshot().inventory.find((r) => r.sku === "BM-01").quantity, 100);
+  assert.equal(f.snapshot().inventory.find((r) => r.sku === "BM-01").quantity, 98);
   rejectCancel = false;
   await f.service.cancel(shipmentId, "admin");
   assert.equal(f.calls.at(-1).payload.ProcessingType, "2");
