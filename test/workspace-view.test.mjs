@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shippingAddress, destinationWarning, customsDeclarationDetails, itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
+import { freightSummary, freightRows, shippingAddress, destinationWarning, customsDeclarationDetails, itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
 
 test("order cards read inline size and color fields from extracted variation text", () => {
   const variation = "Material Steel Primary Color Rust Size 25 x 18 cm Finish Matte";
@@ -93,10 +93,10 @@ test("泰嘉打印按钮取得官方文件后直接唤起浏览器打印", async
   URL.createObjectURL = () => "blob:official-label";
   URL.revokeObjectURL = () => { released++; };
   try {
-    await WorkspaceUI.prototype.printOfficialLabel.call({
+    await WorkspaceUI.prototype.prepareOfficialPrint.call({
       fetchOfficialLabel: async () => new Blob(["PNG"], { type: "image/png" }),
       officialPaperClass: WorkspaceUI.prototype.officialPaperClass,
-    }, "SHP-LIVE");
+    }, "SHP-LIVE", () => {});
     assert.equal(printed, 1);
     assert.equal(released, 1);
     assert.equal(classes.size, 0);
@@ -162,4 +162,22 @@ test("草稿显示国家、收件人和完整地址，跨目的地方案给出�
   assert.equal(destinationWarning(order, { ...preset, channel: "EU_V" }), "");
   assert.equal(destinationWarning(order, { countries: "US, gb" }), "");
   assert.match(destinationWarning(order, { countries: "CA,US" }), /英国/);
+});
+
+test("核算按币种精确合计，排除撤销和演练单，待出账和零费用可区分", () => {
+  const live = { provider: "takesend", corpBillid: "BILL" };
+  const billed = (currency, total) => ({ live, fee: 5, carrierSync: {
+    checkedAt: "today", bill: { checkedAt: "today", currency, total, items: [] },
+  } });
+  const shipments = [billed("CNY", "0.10"), billed("CNY", "0.200"), billed("USD", "2.11"),
+    billed("USD", "0.00"), { live, fee: 3, carrierSync: { checkedAt: "today" } },
+    { ...billed("EUR", "99"), status: "已取消" }, { fee: 120 }];
+  const summary = freightSummary(shipments);
+  assert.match(summary, /正式单 5 笔.*已获取账单 4 笔.*CNY 0.30.*USD 2.11/);
+  assert.doesNotMatch(summary, /EUR/);
+  const rows = freightRows(shipments, []);
+  assert.equal(rows.length, 5);
+  assert.equal(rows[3].账单合计, "0.00");
+  assert.equal(rows[4].账单合计, undefined);
+  assert.equal(rows[4].查费状态, "待核单");
 });

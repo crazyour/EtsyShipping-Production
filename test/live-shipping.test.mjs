@@ -34,7 +34,7 @@ function fixture(fetcher) {
     hsCode: "830629", material: "Brass", usage: "Decoration", value: 12, currency: "USD", enabled: true });
   base.values.set(`${workspacePrefix()}:data`, JSON.stringify(data));
   const shipmentValues = { preset: "P-LIVE", warehouse: "上海仓", weight: 100, customsCategoryId: "C-LIVE" };
-  return { ...base, run, data, shipmentValues, service: createLiveShippingService(run, fetcher) };
+  return { ...base, run, data, shipmentValues, serviceWorkspace: base.service, service: createLiveShippingService(run, fetcher) };
 }
 
 test("泰嘉请求包含已有收发件、渠道和申报资料，不拦截仓库国家或地址格式", () => {
@@ -324,7 +324,7 @@ test("泰嘉未给面单地址时保留取面单接口原始返回", async () =>
   }
 });
 
-test("泰嘉 EU_V 渠道使用其明确支持的 100×100 标签", async () => {
+test("泰嘉 EU_V 优先按名称选择 E邮宝长，覆盖旧短版设置", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 14).toString("base64");
   try {
@@ -336,18 +336,19 @@ test("泰嘉 EU_V 渠道使用其明确支持的 100×100 标签", async () => {
           { token: "TOKEN", clientid: "CID", channelCode: "EU_V" });
         return new Response(JSON.stringify({ StatusCode: true, pagerList: [
           { pagerCode: "100-100", pagerName: "label(100*100)" },
-          { pagerCode: "A4-6-1", pagerName: "A4 (2 orders + distribution)" },
+          { pagerCode: "EUB_LONG", pagerName: "E邮宝长" },
+          { pagerCode: "100-150", pagerName: "标签(100*150)" },
         ] }), { status: 200 });
       }
       if (String(url).includes("action=getOrderPrintLabel")) {
-        assert.match(new URLSearchParams(options.body).get("xml"), /<paper>100-100<\/paper>/);
+        assert.match(new URLSearchParams(options.body).get("xml"), /<paper>EUB_LONG<\/paper>/);
         return new Response("<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/EU_V.pdf</printurl></printlabel>", { status: 200 });
       }
       return new Response("%PDF-1.4\nfixture", { status: 200 });
     });
     await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
     f.data.shipments.push({ id: "SHP-EU", orderId: "ORD-LIVE", events: [], status: "待交运", weight: 100, fee: 0,
-      channel: "EU_V", labelSettings: { paper: "100×150mm" },
+      channel: "EU_V", labelSettings: { paper: "100×100mm" },
       live: { provider: "takesend", corpBillid: "TS2612153054807" } });
     f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
     const label = await f.service.label("SHP-EU");
@@ -370,10 +371,11 @@ test("泰嘉按所选渠道返回的纸张编码打印面单", async () => {
           assert.equal(JSON.parse(new URLSearchParams(options.body).get("xml")).channelCode, channel);
           return new Response(JSON.stringify({ StatusCode: true, pagerList: [
             { pagerCode: "A4-6-3", pagerName: "A4 (3 orders)" },
+            { pagerCode: `LONG-${channel}`, pagerName: "E邮宝长" },
           ] }), { status: 200 });
         }
         if (String(url).includes("action=getOrderPrintLabel")) {
-          assert.match(new URLSearchParams(options.body).get("xml"), /<paper>A4-6-3<\/paper>/);
+          assert.ok(new URLSearchParams(options.body).get("xml").includes(`<paper>LONG-${channel}</paper>`));
           return new Response("<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/OK.pdf</printurl></printlabel>");
         }
         return new Response("%PDF-1.4\nfixture");
@@ -390,18 +392,19 @@ test("泰嘉按所选渠道返回的纸张编码打印面单", async () => {
   }
 });
 
-test("泰嘉明确拒绝其他渠道纸张且列出 100×100 时只重试一次", async () => {
+test("泰嘉拒绝长版时保留原始返回，不自动改选短版", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 15).toString("base64");
   try {
     const papers = [];
+    const rejection = "<printlabel><Ack>false</Ack><Errror>打印标签异常：只支持【LABEL(100*100),A4】纸张</Errror></printlabel>";
     const f = fixture(async (url, options) => {
+      if (String(url).includes("getPageLabelByChannelCode"))
+        return Response.json({ StatusCode: true, pagerList: [{ pagerCode: "100-150", pagerName: "E邮宝长" }] });
       if (String(url).includes("action=getOrderPrintLabel")) {
         const paper = /<paper>([^<]+)<\/paper>/.exec(new URLSearchParams(options.body).get("xml"))?.[1];
         papers.push(paper);
-        return new Response(paper === "100-150"
-          ? "<printlabel><Ack>false</Ack><Errror>打印标签异常：只支持【LABEL(100*100),A4】纸张</Errror></printlabel>"
-          : "<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/OK.pdf</printurl></printlabel>", { status: 200 });
+        return new Response(rejection);
       }
       return new Response("%PDF-1.4\nfixture", { status: 200 });
     });
@@ -410,8 +413,8 @@ test("泰嘉明确拒绝其他渠道纸张且列出 100×100 时只重试一次"
       channel: "USEX6", labelSettings: { paper: "100×150mm" },
       live: { provider: "takesend", corpBillid: "CORP1" } });
     f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
-    assert.equal((await f.service.label("SHP-PAPER")).type, "application/pdf");
-    assert.deepEqual(papers, ["100-150", "100-100"]);
+    await assert.rejects(f.service.label("SHP-PAPER"), (error) => error.carrierResponse === rejection);
+    assert.deepEqual(papers, ["100-150"]);
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
@@ -572,6 +575,7 @@ test("递四方按 1.1.0 签名提交，查询换号、打印并撤销，重下�
   assert.equal(f.snapshot().shipments[0].live.provider, "fourpx");
   assert.equal(f.snapshot().shipments[0].tracking, "4PX001");
   assert.equal((await f.service.refreshTracking(shipmentId, "admin")).tracking, "FINAL01");
+  assert.equal(f.snapshot().shipments[0].carrierSync.lastMile, "FINAL01");
   assert.equal((await f.service.label(shipmentId)).type, "application/pdf");
   assert.equal(f.calls.at(-1).target.protocol, "https:");
   assert.equal(f.calls.at(-1).options.redirect, "error");
@@ -656,4 +660,147 @@ test("递四方拒绝不匹配的跟踪数据、外部面单和未确认撤单",
   assert.equal(f.calls.length, 4);
   assert.equal(f.snapshot().shipments[0].status, "待交运");
   assert.equal(f.snapshot().shipments[0].tracking, "");
+});
+
+test("泰嘉按公司单号查运单和转单号，按运单核费，部分失败保留上次账单且不重复入账", async (t) => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+  t.after(() => {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  });
+  const sent = [];
+  let mode = "pending";
+  const f = fixture(async (url, options) => {
+    sent.push({ url, body: options.body });
+    if (url.endsWith("action=getTransBillidByCorpBillid"))
+      return new Response("<GetOrderBillid><Ack>true</Ack><ReBillidArr><corpbillid>TS1</corpbillid><billid>WAY1</billid><transbillid>LAST1</transbillid></ReBillidArr></GetOrderBillid>");
+    if (url.endsWith("/APITrackService?action=track"))
+      return new Response("<TrackService><Ack>true</Ack><Track><billid>WAY1</billid></Track><Trackitem><sdate>2026-12-17 10:00</sdate><place>GB</place><intro>已交接</intro></Trackitem></TrackService>");
+    if (url.endsWith("/PostInterfaceService?method=searchOrderAmt")) {
+      const row = mode === "pending" ? { billid: "WAY1", statusCode: "error", message: "还未核单！" } :
+        { statusCode: "success", billid: mode === "wrong" ? "WAY2" : "WAY1", ccyCode: "RMB",
+          freightAmt: mode === "wrong" ? "999" : "28.390", otherAmt: "0.101" };
+      return Response.json({ statusCode: "success", datas: [row] });
+    }
+    throw new Error("unexpected API");
+  });
+  await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180/WebCOrder" }, "admin");
+  const { result } = await f.serviceWorkspace.mutate({ action: "recordLiveShipment", revision: 0,
+    operationId: crypto.randomUUID(), args: ["ORD-LIVE", { ...f.shipmentValues, fee: 23 },
+      { provider: "takesend", corpBillid: "TS1", tracking: "", customerNumber: "REF" }] }, "admin", true);
+  const id = result.shipmentId;
+  const snapshot = () => JSON.parse(f.values.get(workspacePrefix() + ":data"));
+  const before = snapshot();
+  const sync = () => f.service.syncShipment(id, "admin");
+  assert.deepEqual((await sync()).issues, ["待核单"]);
+  assert.equal(snapshot().shipments[0].carrierSync.bill, undefined);
+  assert.match(new URLSearchParams(sent[0].body).get("xml"), /<corpbillid>TS1<\/corpbillid>/);
+  assert.match(new URLSearchParams(sent[1].body).get("xml"), /<billid>WAY1<\/billid>/);
+  assert.deepEqual(JSON.parse(sent[2].body), { clientid: "CID", token: "TOKEN", billid: "WAY1" });
+  mode = "billed";
+  await sync();
+  await sync();
+  const saved = snapshot().shipments[0];
+  assert.equal(saved.tracking, "WAY1");
+  assert.equal(saved.fee, 23);
+  assert.equal(saved.carrierSync.lastMile, "LAST1");
+  assert.equal(saved.carrierSync.scans.length, 1);
+  assert.equal(saved.carrierSync.scans[0].text, "已交接");
+  assert.equal(saved.carrierSync.bill.currency, "CNY");
+  assert.equal(saved.carrierSync.bill.total, "28.491");
+  assert.equal(saved.events.length, 2);
+  mode = "wrong";
+  assert.deepEqual((await sync()).issues, ["费用查询失败"]);
+  assert.deepEqual(snapshot().shipments[0].carrierSync.bill, saved.carrierSync.bill);
+  assert.deepEqual(snapshot().tasks, before.tasks);
+  assert.deepEqual(snapshot().inventory, before.inventory);
+  assert.deepEqual(snapshot().orders, before.orders);
+  assert.ok(sent.every((req) => req.url.startsWith("http://k5.takesend.com:8180/")));
+  await assert.rejects(f.serviceWorkspace.mutate({ action: "recordCarrierSync", operationId: crypto.randomUUID(),
+    revision: snapshot().revision, args: [id, { bill: { total: "1" } }] }, "admin"), /请求无效/);
+});
+
+test("递四方按参考号匹配字符串费用，渠道换号和轨迹一起回写，明细不重复相加", async (t) => {
+  let ref, wrong = false;
+  const f = await carrierFixture(t, "fourpx", ({ method, payload }) => {
+    let data;
+    if (method === "ds.xms.order.create") {
+      ref = payload.ref_no;
+      data = { ds_consignment_no: "DS1", ref_no: ref, "4px_tracking_no": "4PX1" };
+    } else if (method === "ds.xms.order.get") data = [{ consignment_info: {
+      ds_consignment_no: "DS1", ref_no: ref, "4px_tracking_no": "4PX1", logistics_channel_no: "LAST1",
+      logistics_channel_name: "Delivery" }, parcel_confirm_info: { confirm_parcel_charge_weight: "230" } }];
+    else if (method === "ds.xms.order.getFreight") data = JSON.stringify({
+      "4px_tracking_no": "4PX1", ref_no: wrong ? "OTHER" : ref, currency: "CNY", total_fee: wrong ? "1" : "26.88",
+      subs: [{ currency: "CNY", fee_name: "操作费", fee_amount: "2.50" }],
+    });
+    else if (method === "tr.order.tracking.get") data = { deliveryOrderNo: "4PX1",
+      trackingList: [{ occurDatetime: "2026-12-17 12:00", occurLocation: "London", trackingContent: "Arrived" }] };
+    return { result: "1", data };
+  });
+  const { shipmentId } = await f.service.create(f.body, "admin");
+  assert.deepEqual((await f.service.syncShipment(shipmentId, "admin")).issues, []);
+  const saved = f.snapshot().shipments[0];
+  assert.equal(saved.tracking, "LAST1");
+  assert.equal(saved.carrierSync.chargeGrams, 230);
+  assert.equal(saved.carrierSync.carrier, "Delivery");
+  assert.equal(saved.carrierSync.scans[0].location, "London");
+  assert.equal(saved.carrierSync.bill.total, "26.88");
+  assert.equal(saved.carrierSync.bill.items.length, 1);
+  assert.equal(f.calls[2].payload.deliveryOrderNo, "4PX1");
+  assert.equal(f.calls[3].payload.request_no, "4PX1");
+  assert.equal(f.calls[3].target.searchParams.get("v"), "1.0.0");
+  wrong = true;
+  assert.deepEqual((await f.service.syncShipment(shipmentId, "admin")).issues, ["费用查询失败"]);
+  assert.equal(f.snapshot().shipments[0].carrierSync.bill.total, "26.88");
+});
+
+test("杰航仅查快件转单号和轨迹，不使用报价或仓储账单冒充快件费用", async (t) => {
+  const f = await carrierFixture(t, "jiehang", ({ method }) => {
+    const row = { statusCode: "success", corpBillid: "JH1", trackNumber: "WAY1" };
+    if (method === "searchTrack") {
+      row.track = { transBillid: "LAST1" };
+      row.items = [{ dateTime: "2026-12-17 10:30", info: "派送中", location: "Denver" }];
+    }
+    return { statusCode: "success", returnDatas: [row] };
+  });
+  const { shipmentId } = await f.service.create(f.body, "admin");
+  await f.service.syncShipment(shipmentId, "admin");
+  assert.deepEqual(f.calls.map((c) => c.method), ["createOrder", "searchOrderTracknumber", "searchTrack"]);
+  assert.equal(f.calls.at(-1).payload.Datas[0].TrackNumber, "WAY1");
+  const { carrierSync } = f.snapshot().shipments[0];
+  assert.equal(carrierSync.lastMile, "LAST1");
+  assert.equal(carrierSync.scans[0].text, "派送中");
+  assert.equal(carrierSync.bill, undefined);
+});
+
+test("泰嘉相同账号渠道复用纸张结果，每次仍取得当前官方文件", async (t) => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+  t.after(() => {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  });
+  let paperCalls = 0, labelCalls = 0;
+  const f = fixture(async (url, options) => {
+    if (String(url).includes("getPageLabelByChannelCode")) {
+      paperCalls++;
+      assert.ok(options.signal);
+      return Response.json({ StatusCode: true, pagerList: [{ pagerCode: "100-150", pagerName: "E邮宝长" }] });
+    }
+    if (String(url).includes("getOrderPrintLabel")) {
+      labelCalls++;
+      return new Response('<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/test.pdf</printurl></printlabel>');
+    }
+    return new Response("%PDF-1.4\nfixture");
+  });
+  await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+  f.data.shipments.push({ id: "SHP-CACHE", orderId: "ORD-LIVE", events: [], weight: 100, fee: 0,
+    channel: "EU_V", live: { provider: "takesend", corpBillid: "CORP1" } });
+  f.values.set(workspacePrefix() + ":data", JSON.stringify(f.data));
+  await f.service.label("SHP-CACHE");
+  await f.service.label("SHP-CACHE");
+  assert.equal(paperCalls, 1);
+  assert.equal(labelCalls, 2);
 });

@@ -1,4 +1,4 @@
-import { liveProvider, liveNames, liveName, liveBillName, presetProviderName } from "./live-providers.js";
+import { sumAmounts, liveProvider, liveNames, liveName, liveBillName, presetProviderName } from "./live-providers.js";
 import {
   WorkspaceStore,
   orderFileIds,
@@ -15,6 +15,7 @@ import {
   uid,
   normalizePlatformOrderNumber,
 } from "./workspace-store.js";
+import { LabelCache } from "./label-cache.js";
 import { CloudWorkspaceStore } from "./cloud-workspace.js";
 import { PdfImportUI, orderItems } from "./pdf-import.js";
 import { matchesWorkspaceSearch } from "./workspace-search.js";
@@ -128,6 +129,65 @@ export function destinationWarning(order, preset) {
   return countries.length && !countries.includes(order.country.toUpperCase())
     ? `收件地为${destination(order)}，与所选方案的目的地（${countries.join("、")}）不符，请核对物流产品。` : "";
 }
+function billLabel(s) {
+  const sync = s.carrierSync;
+  if (sync?.bill) return `${sync.bill.currency} ${sync.bill.total}`;
+  if (s.live?.provider === "jiehang") return "暂不支持查费";
+  if (sync?.issues?.includes("费用查询失败")) return "费用查询失败";
+  return sync?.checkedAt ? "待核单" : "未同步";
+}
+function syncButton(s, action = "sync-shipment") {
+  return s.live && s.status !== "已取消"
+    ? btn(s.live.provider === "jiehang" ? "同步物流" : "同步物流与费用", action, s.id, true) : "";
+}
+function carrierDetails(s) {
+  const { bill, checkedAt, lastMile, carrier, issues, scans, chargeGrams } = s.carrierSync || {};
+  const details = bill?.items?.map((item) => `${item.name} ${item.amount}`).join(" · ");
+  return `<section class="carrier-reconciliation"><h3>物流商回传</h3>
+    <dl class="detail-grid">
+      <dt>尾程 / 转单号</dt><dd>${esc(lastMile || "暂未返回")}</dd>
+      <dt>尾程服务商</dt><dd>${esc(carrier || "暂未返回")}</dd>
+      <dt>预计运费</dt><dd>${s.fee ? "CNY " + esc(s.fee) : "未填写"}</dd>
+      <dt>账单合计</dt><dd><strong>${esc(billLabel(s))}</strong>${bill ? `<small>获取于 ${date(bill.checkedAt)}</small>` : ""}</dd>
+      ${details ? `<dt>费用明细</dt><dd>${esc(details)}</dd>` : ""}
+      ${chargeGrams ? `<dt>计费重</dt><dd>${esc(chargeGrams)} g</dd>` : ""}
+      ${s.live.fourpxTracking ? `<dt>4PX 跟踪号</dt><dd>${esc(s.live.fourpxTracking)}</dd>` : ""}
+    </dl>
+    <small>${checkedAt ? "上次查询 " + date(checkedAt) : "尚未同步物流商数据"}${issues?.length ? " · " + esc(issues.join("，")) : ""}</small>
+    ${scans?.length ? `<ol class="timeline">${scans.map((scan) => `<li><strong>${esc(scan.text)}</strong><span>${esc([scan.time, scan.location].filter(Boolean).join(" · "))}</span></li>`).join("")}</ol>` : ""}
+  </section>`;
+}
+export function freightSummary(shipments) {
+  const totals = new Map();
+  let active = 0, billed = 0, retained = 0;
+  for (const s of shipments) {
+    if (!s.live || s.status === "已取消") continue;
+    active++;
+    const bill = s.carrierSync?.bill;
+    if (!bill || !/^-?\d{1,11}(?:\.\d{1,6})?$/.test(bill.total)) continue;
+    billed++;
+    if (bill.checkedAt !== s.carrierSync.checkedAt) retained++;
+    if (!totals.has(bill.currency)) totals.set(bill.currency, []);
+    totals.get(bill.currency).push(String(bill.total));
+  }
+  if (!active) return "";
+  const amounts = [...totals].map(([code, values]) => `<strong>${esc(code)} ${sumAmounts(values)}</strong>`).join("　");
+  return `<div class="freight-totals">当前筛选 · 正式单 ${active} 笔　已获取账单 ${billed} 笔${retained ? `（含 ${retained} 笔上次账单）` : ""}　${amounts}</div>`;
+}
+export function freightRows(shipments, orders) {
+  const byId = new Map(orders.map((o) => [o.id, o]));
+  return shipments.filter((s) => s.live && s.status !== "已取消").map((s) => {
+    const order = byId.get(s.orderId);
+    const sync = s.carrierSync || {}, bill = sync.bill;
+    return { 店铺: order?.store, 平台订单号: order?.externalId, 业务单号: order?.number, 国家: order?.country,
+      物流商: s.provider, 渠道: s.channel, 公司或委托单号: s.live.corpBillid, 物流单号: s.tracking,
+      "4PX跟踪号": s.live.fourpxTracking, 尾程服务商: sync.carrier, 尾程或转单号: sync.lastMile,
+      预计运费CNY: s.fee || "", 账单币种: bill?.currency, 账单合计: bill?.total,
+      费用明细: bill?.items?.map((i) => i.name + " " + i.amount).join(" / "),
+      账单获取时间: bill?.checkedAt, 查费状态: bill ? (bill.checkedAt === sync.checkedAt ? "已返回" : "沿用上次账单") : billLabel(s),
+      最近轨迹: sync.scans?.[0]?.text, 轨迹时间: sync.scans?.[0]?.time, 上次查询: sync.checkedAt };
+  });
+}
 function liveSummary(shipment, presets = []) {
   if (!shipment?.live) return "";
   const name = shipment.presetName || presets.find((p) => p.id === shipment.presetId && p.channel === shipment.channel)?.name;
@@ -135,7 +195,9 @@ function liveSummary(shipment, presets = []) {
   return `<div class="carrier-summary"><div>${esc(route)}</div>
     <div class="carrier-identifiers"><span>${liveBillName(shipment)}：<strong>${esc(shipment.live.corpBillid)}</strong></span>
     <span>物流单号：${shipment.tracking ? `<strong>${esc(shipment.tracking)}</strong>` : "承运商暂未返回"}</span></div>
-    ${shipment.live.provider === "takesend" && shipment.channel === "EU_V" ? "<small>纸张：E邮宝短（10×10cm）</small>" : ""}</div>`;
+    ${shipment.carrierSync?.lastMile ? `<div>尾程 / 转单号：<strong>${esc(shipment.carrierSync.lastMile)}</strong> ${esc(shipment.carrierSync.carrier)}</div>` : ""}
+    ${shipment.carrierSync?.bill ? `<div>账单合计：${esc(billLabel(shipment))}</div>` : ""}
+    ${shipment.live.provider === "takesend" ? "<small>纸张优先选 E邮宝长</small>" : ""}</div>`;
 }
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
 const deleteInventoryButton = (row) => `<button type="button" class="action-button danger" data-action="delete-inventory" data-id="${esc(row.id)}" aria-label="删除库存 ${esc(row.sku)}">删除</button>`;
@@ -348,6 +410,9 @@ export class WorkspaceUI {
     clearInterval(this.syncTimer);
     this.generation = (this.generation || 0) + 1;
     this.active = false;
+    this.labelCache?.clear();
+    this.labelWorker?.destroy();
+    this.labelWorker = null;
   }
   async migrateBrowser() {
     try {
@@ -419,7 +484,8 @@ export class WorkspaceUI {
     const shipment = this.data.shipments.find((s) => s.id === row.proxyPrintShipmentId &&
       s.orderId === row.id && s.status !== "已取消");
     return Boolean(shipment && matchesWorkspaceSearch({
-      tracking: shipment.tracking, corpBillid: shipment.live?.corpBillid,
+      tracking: shipment.tracking, corpBillid: shipment.live?.corpBillid, lastMile: shipment.carrierSync?.lastMile,
+      fourpxTracking: shipment.live?.fourpxTracking,
       channel: shipment.channel, presetName: shipment.presetName,
     }, this.query));
   }
@@ -1603,35 +1669,48 @@ export class WorkspaceUI {
       area.replaceChildren();
     }
   }
-  tracking() {
-    const rows = this.data.shipments.filter(
+  trackingRows() {
+    return this.data.shipments.filter(
       (s) =>
         this.matches({
-          ...s, corpBillid: s.live?.corpBillid,
           ...this.data.orders.find((o) => o.id === s.orderId),
+          ...s, corpBillid: s.live?.corpBillid, lastMile: s.carrierSync?.lastMile, fourpxTracking: s.live?.fourpxTracking,
         }) &&
         (!this.filter || s.status === this.filter),
     );
+  }
+  tracking() {
+    const rows = this.trackingRows();
     return (
-      this.heading("物流状态与异常") +
+      this.heading("物流状态与异常", btn("导出运费核算表", "export-freight")) +
       this.panel(
         "物流订单",
         this.toolbar(
           `<label>物流状态<select id="statusFilter">${options(["", "待交运", "运输中", "运输异常", "已签收", "已取消"], this.filter)}</select></label>`,
         ) +
+          freightSummary(rows) +
           table(
             [
               "业务单号",
               "物流商 / 渠道",
-              "追踪号",
-              "仓库",
-              "物流状态",
+              "物流单号 / 尾程",
+              "账单合计 / 预计",
+              "仓库 / 状态",
               "最新物流信息",
               "操作",
             ],
             rows.map((s) => {
               const o = this.data.orders.find((o) => o.id === s.orderId);
-              return `<tr><td>${esc(o?.number)}</td><td>${esc(s.provider)}<small>${esc(s.channel)}</small></td><td>${esc(s.tracking || "承运商暂未返回")}${s.live ? `<small>${liveBillName(s)}：${esc(s.live.corpBillid)}</small>` : ""}</td><td>${esc(s.warehouse)}</td><td>${tag(s.status)}</td><td>${esc(s.events[0]?.text || s.exception || "暂无轨迹")}</td><td>${btn("查看详情", "shipment", s.id)}</td></tr>`;
+              const sync = s.carrierSync, latest = sync?.scans?.[0];
+              return `<tr><td>${esc(o?.number)}<small>${esc(o?.store)} · ${esc(o?.country)}</small></td>
+                <td>${esc(s.provider)}<small>${esc(s.channel)}</small>${s.live ? `<small>${liveBillName(s)}：${esc(s.live.corpBillid)}</small>` : ""}</td>
+                <td><strong>${esc(s.tracking || "承运商暂未返回")}</strong>${s.live ? `<small>尾程：${esc(sync?.lastMile || "暂未返回")} ${esc(sync?.carrier)}</small>` : ""}</td>
+                <td>${s.live ? `<strong>${esc(billLabel(s))}</strong>` : "演练单"}<small>预计 ${s.fee ? "CNY " + esc(s.fee) : "未填写"}</small>
+                  ${sync?.bill && sync.bill.checkedAt !== sync.checkedAt ? "<small>沿用上次账单</small>" : ""}</td>
+                <td>${esc(s.warehouse)}<small>${tag(s.status)}</small></td>
+                <td>${esc(latest?.text || s.events[0]?.text || s.exception || "暂无轨迹")}<small>${esc(latest?.time)}</small>
+                  ${sync?.issues?.length ? `<small>${esc(sync.issues.join("，"))}</small>` : ""}</td>
+                <td><div class="row-actions">${syncButton(s)}${btn("查看详情", "shipment", s.id)}</div></td></tr>`;
             }),
           ),
       )
@@ -1642,13 +1721,13 @@ export class WorkspaceUI {
     if (!s) return;
     const canCancel = this.data.orders.some((order) => order.id === s.orderId && order.status === "仓库处理中");
     const actions = s.status === "已取消" ? "" : btn("人工同步 / 处理异常", "tracking-event", id) +
-      (s.live ? btn(`从${liveName(s)}刷新追踪号`, "refresh-live-tracking", id) +
+      (s.live ? syncButton(s, "sync-shipment-details") + btn(`从${liveName(s)}刷新追踪号`, "refresh-live-tracking", id) +
         btn(`打印${liveName(s)}面单`, "print-official", id) +
         (canCancel ? btn(`撤销${liveName(s)}并退回待选择物流`, "cancel-live-shipment", id) : "")
         : btn("取消演练物流单", "cancel-shipment", id));
     this.dialogForm(
       "物流详情 · " + (s.tracking || s.live?.corpBillid || "待生成"),
-      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd>${s.live ? `<dt>${liveBillName(s)}</dt><dd>${esc(s.live.corpBillid)}</dd><dt>追踪号</dt><dd>${esc(s.tracking || "暂未生成")}</dd>` : ""}</dl>${s.live?.customerNumber ? `<p class="muted">${liveName(s)}客户订单号：${esc(s.live.customerNumber)}</p>` : ""}${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${actions}</div><p class="notice">${s.live ? "本单已正式提交。请核对追踪号后再回填 Etsy。物流商确认撤单后，订单才会退回待选择物流。" : "本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。"}</p><h3>物流轨迹</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
+      `<dl class="detail-grid"><dt>物流商</dt><dd>${esc(s.provider)}</dd><dt>物流渠道</dt><dd>${esc(s.channel)}</dd><dt>状态</dt><dd>${tag(s.status)}</dd><dt>重量</dt><dd>${s.weight} g</dd>${s.live ? `<dt>${liveBillName(s)}</dt><dd>${esc(s.live.corpBillid)}</dd><dt>追踪号</dt><dd>${esc(s.tracking || "暂未生成")}</dd>` : ""}</dl>${s.live?.customerNumber ? `<p class="muted">${liveName(s)}客户订单号：${esc(s.live.customerNumber)}</p>` : ""}${s.customsDeclaration ? `<h3>报关与税务信息</h3>${customsDeclarationGrid(s.customsDeclaration, s.vatTaxId)}` : ""}<div class="detail-actions">${actions}</div>${s.live ? carrierDetails(s) : ""}<p class="notice">${s.live ? "本单已正式提交。请核对追踪号后再回填 Etsy。物流商确认撤单后，订单才会退回待选择物流。" : "本单未发送给物流商；轨迹由人工录入，自动同步需连接真实物流服务。"}</p><h3>工作区记录</h3><ol class="timeline">${s.events.map((e) => `<li><strong>${esc(e.text)}</strong><span>${date(e.at)} · ${esc(e.location || "未填写位置")}</span></li>`).join("") || "<li>暂无物流事件</li>"}</ol>`,
       null,
       "",
       true,
@@ -1909,13 +1988,13 @@ export class WorkspaceUI {
       ].join("");
       const discover = this.apiAdmin && provider.configured && ["jiehang", "fourpx"].includes(provider.id)
         ? btn("查询并添加渠道", "logistics-channels", provider.id) : "";
-      return `<article class="logistics-card"><div class="logistics-card-head"><div><h2>${esc(provider.name)}</h2><p>${esc(provider.guide)}</p></div>${tag(provider.configured ? "已配置" : "待配置")}</div><dl class="logistics-summary"><dt>必需凭证</dt><dd>${esc(required || "请联系物流商确认")}</dd><dt>最近更新</dt><dd>${provider.updatedAt ? date(provider.updatedAt) : "尚未保存"}</dd></dl><div class="logistics-card-actions">${links}${discover}${this.apiAdmin ? btn(provider.configured ? "更新 API 凭证" : "配置 API 凭证", "logistics-edit", provider.id, !provider.configured) : ""}</div></article>`;
+      return `<article class="logistics-card"><div class="logistics-card-head"><div><h2>${esc(provider.name)}</h2><p>${esc(provider.guide)}</p></div>${tag(provider.configured ? "已配置" : "待配置")}</div><dl class="logistics-summary"><dt>接入范围</dt><dd>${["fourpx", "takesend"].includes(provider.id) ? "正式制单、轨迹和费用查询" : provider.id === "jiehang" ? "正式制单和轨迹查询，快件费用待确认" : "仅演练制单"}</dd><dt>必需凭证</dt><dd>${esc(required || "请联系物流商确认")}</dd><dt>最近更新</dt><dd>${provider.updatedAt ? date(provider.updatedAt) : "尚未保存"}</dd></dl><div class="logistics-card-actions">${links}${discover}${this.apiAdmin ? btn(provider.configured ? "更新 API 凭证" : "配置 API 凭证", "logistics-edit", provider.id, !provider.configured) : ""}</div></article>`;
     }).join("");
     const notice = !this.apiAdmin
       ? '<p class="notice" role="status">当前是本机演练模式。物流 API 凭证只能由部署后的站点管理员保存，且不会进入浏览器备份。</p>'
       : this.logisticsError
         ? `<p class="notice logistics-error" role="alert">无法读取物流账号状态：${esc(this.logisticsError)} ${btn("重试", "logistics-refresh")}</p>`
-        : '<p class="notice" role="status">这里只保存 API 客户号和密钥，不保存物流商网页后台密码。密钥由服务端加密保存，页面只显示配置状态，不回显明文。</p>';
+        : '<p class="notice" role="status">“已配置”表示已保存凭证，具体渠道和查询权限仍需实测。密钥由服务端加密保存，页面不回显明文。</p>';
     return this.heading("物流账号", this.apiAdmin ? btn("刷新状态", "logistics-refresh") : "") +
       notice + (this.logisticsLoading ? '<div class="empty-state compact"><h2>正在读取物流账号状态…</h2></div>' : `<section class="logistics-grid" aria-label="物流 API 账号">${cards}</section>`);
   }
@@ -2067,6 +2146,18 @@ export class WorkspaceUI {
     catch { /* A pending number can be queried again from the order without resubmitting. */ }
   }
   async fetchOfficialLabel(id) {
+    const s = this.data.shipments.find((row) => row.id === id && row.live && row.status !== "已取消");
+    if (!s || !this.active) throw new Error("物流单已取消或登录已失效，请刷新核对。");
+    this.labelCache ||= new LabelCache();
+    const fingerprint = (row) => JSON.stringify(["takesend-long-v1", row.id, row.live, row.tracking, row.channel, row.labelSettings, row.carrierSync?.lastMile]);
+    const key = fingerprint(s);
+    const file = await this.labelCache.get(key, () => this.downloadOfficialLabel(id));
+    const current = this.data.shipments.find((row) => row.id === id && row.status !== "已取消");
+    if (!this.active || !current || fingerprint(current) !== key)
+      throw new Error("订单已更新，请重新点击打印。");
+    return file;
+  }
+  async downloadOfficialLabel(id) {
     const response = await fetch(`/api/live-shipment?label=${encodeURIComponent(id)}`, {
       headers: { "x-admin-action": "1" }, credentials: "same-origin",
     });
@@ -2079,8 +2170,18 @@ export class WorkspaceUI {
     }
     return response.blob();
   }
-  async printOfficialLabel(id) {
+  async printOfficialLabel(id, progress = () => {}) {
+    if (this.officialPrintBusy) throw new Error("正在准备另一张面单，请稍候。");
+    this.officialPrintBusy = true;
+    try { await this.prepareOfficialPrint(id, progress); }
+    finally { this.officialPrintBusy = false; }
+  }
+  async prepareOfficialPrint(id, progress) {
+    progress("正在获取面单…");
+    // Start loading the PDF engine while the carrier is preparing the file.
+    const pdfModule = import("/vendor/pdfjs/pdf.min.mjs").catch(() => null);
     const blob = await this.fetchOfficialLabel(id);
+    progress("正在处理面单…");
     const area = document.querySelector("#printArea");
     if (!area) throw new Error("打印区域不可用，请刷新页面重试。");
     area.replaceChildren();
@@ -2088,9 +2189,12 @@ export class WorkspaceUI {
     let imageUrl;
     try {
       if (blob.type === "application/pdf") {
-        const pdfjs = await import("/vendor/pdfjs/pdf.min.mjs");
+        const pdfjs = await pdfModule;
+        if (!pdfjs) throw new Error("打印组件加载失败，请刷新重试。");
         pdfjs.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+        this.labelWorker ||= new pdfjs.PDFWorker();
         const loading = pdfjs.getDocument({
+          worker: this.labelWorker,
           data: new Uint8Array(await blob.arrayBuffer()),
           cMapUrl: "/vendor/pdfjs/cmaps/", cMapPacked: true,
           standardFontDataUrl: "/vendor/pdfjs/standard_fonts/",
@@ -2108,6 +2212,7 @@ export class WorkspaceUI {
             const canvas = document.createElement("canvas");
             canvas.width = Math.ceil(viewport.width);
             canvas.height = Math.ceil(viewport.height);
+            progress(`正在处理第 ${number} / ${pdf.numPages} 页…`);
             await page.render({ canvas, viewport, intent: "print" }).promise;
             const paper = this.officialPaperClass(natural.width, natural.height);
             const sheet = document.createElement("section");
@@ -2131,6 +2236,9 @@ export class WorkspaceUI {
         area.append(sheet);
         area.classList.add(paper);
       } else throw new Error("官方面单文件格式不支持打印。");
+      if (this.active === false) throw new Error("登录已失效，请重新登录后打印。");
+      progress("正在打开打印…");
+      this.toast?.("打印设置请取消「页眉和页脚」，边距选择「无」。");
       window.print();
     } finally {
       area.replaceChildren();
@@ -2372,7 +2480,9 @@ export class WorkspaceUI {
             const shipment = this.data.shipments.find((s) => s.id === id);
             download(`${shipment.live.corpBillid}.${file.type === "image/png" ? "png" : "pdf"}`, file, file.type);
           } else {
-            await this.printOfficialLabel(id);
+            await this.printOfficialLabel(id, (message) => {
+              if (el?.isConnected) el.textContent = message;
+            });
           }
           if (!this.dialog.open) this.lookupPendingTracking(id);
         } catch (error) {
@@ -2417,6 +2527,31 @@ export class WorkspaceUI {
           },
         );
         break;
+      case "export-freight": {
+        const rows = freightRows(this.trackingRows(), this.data.orders);
+        if (!rows.length) throw new Error("当前筛选下没有可核算的正式物流单。");
+        download("运费核算.csv", csvEncode(rows, Object.keys(rows[0])), "text/csv;charset=utf-8");
+        break;
+      }
+      case "sync-shipment-details":
+      case "sync-shipment": {
+        const fromDetails = action === "sync-shipment-details";
+        const label = el?.textContent;
+        if (el) { el.disabled = true; el.textContent = "查询中…"; }
+        try {
+          const result = await this.request("/api/live-shipment", {
+            method: "POST", body: JSON.stringify({ action: "syncShipment", shipmentId: id }),
+          });
+          await this.store.refresh();
+          if (!this.active || this.dialog.open) return;
+          this.render();
+          if (fromDetails && this.page === "tracking") this.shipment(id);
+          this.toast(result.issues?.length ? result.issues.join("，") : "物流商数据已同步");
+        } finally {
+          if (el) { el.disabled = false; el.textContent = label; }
+        }
+        break;
+      }
       case "shipment":
         this.shipment(id);
         break;

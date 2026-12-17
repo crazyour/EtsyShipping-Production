@@ -1792,6 +1792,12 @@ dialog::backdrop {
   @page {
     size: A4;
     margin: 0;
+    @top-left { content: none; }
+    @top-center { content: none; }
+    @top-right { content: none; }
+    @bottom-left { content: none; }
+    @bottom-center { content: none; }
+    @bottom-right { content: none; }
   }
 }
 @page takesend-square { size: 100mm 100mm; margin: 0; }
@@ -1799,3 +1805,20 @@ dialog::backdrop {
 @page takesend-wide { size: 150mm 100mm; margin: 0; }
 @page takesend-a4 { size: A4; margin: 0; }
 @page takesend-a4-landscape { size: A4 landscape; margin: 0; }
+
+.carrier-reconciliation {
+  margin: 18px 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 14px;
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+.carrier-reconciliation h3 { margin: 0; }
+.carrier-reconciliation .detail-grid { margin: 12px 0; }
+.carrier-reconciliation dd strong { color: #163d78; font-size: 14px; }
+.carrier-reconciliation small { display: block; color: #526176; }
+.carrier-reconciliation .timeline { margin-bottom: 0; }
+.carrier-reconciliation .timeline li:last-child { padding-bottom: 4px; }
+.freight-totals { padding: 10px 14px; color: #475569; border-bottom: 1px solid var(--line); }
+.freight-totals strong { color: #163d78; font-variant-numeric: tabular-nums; }

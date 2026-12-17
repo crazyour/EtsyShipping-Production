@@ -153,7 +153,7 @@ export const TAKESEND_PRESETS = [
   productCode,
   countries: "",
   weightLimit: "",
-  paper: productCode === "EU_V" ? "100×100mm" : "100×150mm",
+  paper: "100×150mm",
   notes: "产品代码已按泰嘉后台核对；正式电商小包 API 下单仍需接口测试。",
   enabled: true,
 }));
@@ -1237,21 +1237,50 @@ export class WorkspaceStore {
     shipment.tracking = live.tracking;
     shipment.live = { provider: live.provider, corpBillid: live.corpBillid, customerNumber: live.customerNumber,
       ...(live.fourpxTracking ? { fourpxTracking: live.fourpxTracking } : {}) };
+    if (live.lastMile || live.carrier)
+      shipment.carrierSync = { lastMile: live.lastMile, carrier: live.carrier };
     shipment.events = [{ at: now(), text: `已向${name}正式提交订单`, location: values.warehouse }];
     this.data.audit[0].action = `创建${name}正式物流单`;
     this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data));
     return { ...result, corpBillid: live.corpBillid, tracking: live.tracking };
   }
-  updateLiveTracking(shipmentId, tracking) {
+  updateLiveTracking(shipmentId, tracking, route) {
     if (typeof tracking !== "string" || !tracking.trim() || tracking.length > 100)
       throw new Error("物流商追踪号无效。");
     return this.commit("同步物流商追踪号", shipmentId, (data) => {
       const shipment = data.shipments.find((row) => row.id === shipmentId && Object.hasOwn(liveNames, row.live?.provider));
       if (!shipment || shipment.status === "已取消") throw new Error("未找到有效的正式物流单。");
+      if (shipment.tracking !== tracking && shipment.carrierSync) {
+        delete shipment.carrierSync.lastMile;
+        delete shipment.carrierSync.carrier;
+      }
+      if (route?.fourpxTracking) shipment.live.fourpxTracking = route.fourpxTracking;
+      if (route?.lastMile)
+        shipment.carrierSync = { ...shipment.carrierSync, lastMile: route.lastMile, carrier: route.carrier };
       if (shipment.tracking === tracking) return tracking;
       shipment.tracking = tracking;
       shipment.events.unshift({ at: now(), text: `${liveName(shipment)}追踪号已更新：${tracking}`, location: shipment.warehouse });
       return tracking;
+    });
+  }
+  recordCarrierSync(shipmentId, update) {
+    return this.commit("同步物流与费用", shipmentId, (data) => {
+      const s = data.shipments.find((row) => row.id === shipmentId && row.live && row.status !== "已取消");
+      if (!s) throw new Error("未找到有效的正式物流单。");
+      const { tracking, fourpxTracking, ...fields } = update;
+      const previous = s.carrierSync || {};
+      if (tracking && tracking !== s.tracking) {
+        s.tracking = tracking;
+        s.events.unshift({ at: now(), text: `${liveName(s)}追踪号已更新：${tracking}`, location: s.warehouse });
+        delete previous.lastMile;
+        delete previous.carrier;
+      }
+      if (fourpxTracking) s.live.fourpxTracking = fourpxTracking;
+      if (fields.lastMile && fields.lastMile !== previous.lastMile && !fields.carrier) delete previous.carrier;
+      // Scans are a replaceable provider snapshot, separate from the internal warehouse log.
+      // Missing fields (e.g. an unpaid bill or a temporary outage) cannot erase earlier data.
+      s.carrierSync = { ...previous, ...fields };
+      return { tracking: s.tracking, issues: fields.issues, checkedAt: fields.checkedAt };
     });
   }
   refreshProxyPrint() {

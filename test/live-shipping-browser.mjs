@@ -41,6 +41,18 @@ try {
     if (body.action === "channels") return route.fulfill({ json: { channels: [{ name: "小包", code: "JH001" }] } });
     submitted.push(body);
     const { data } = await shared.service.read();
+    if (body.action === "syncShipment") {
+      const checkedAt = new Date().toISOString();
+      const { result } = await shared.service.mutate({ action: "recordCarrierSync", operationId: crypto.randomUUID(),
+        revision: data.revision, args: [body.shipmentId, {
+          checkedAt, issues: [], tracking: "TRACK-UPDATED", lastMile: "LOCAL-GB-1234",
+          bill: { checkedAt, currency: "CNY", total: "31.59", items: [
+            { name: "运费", amount: "28.39" }, { name: "其他费用", amount: "3.20" },
+          ] },
+          scans: [{ time: "2026-12-17 10:00", location: "London", text: "已交当地派送" }],
+        }] }, "admin", true);
+      return route.fulfill({ json: result });
+    }
     if (body.action === "refreshTracking") {
       if (body.shipmentId === customShipment && ++customQueries === 1)
         return route.fulfill({ status: 422, json: { error: "泰嘉暂未生成追踪号" } });
@@ -96,7 +108,7 @@ try {
     await go("tracking");
     await page.locator('[data-action="shipment"]').first().click();
     await page.getByRole("button", { name: "从" + name + "刷新追踪号" }).click();
-    await page.locator("#workDialog").getByText("TRACK-UPDATED", { exact: true }).waitFor();
+    await page.locator("#workDialog .dialog-body > .detail-grid").getByText("TRACK-UPDATED", { exact: true }).waitFor();
     await page.locator("#workDialog").getByRole("button", { name: "打印" + name + "面单" }).click();
     await page.waitForFunction((n) => window.printCount === n, id === "jiehang" ? 1 : 2);
     await page.locator("#workDialog [data-close]").first().click();
@@ -116,6 +128,7 @@ try {
   assert.equal(await page.isVisible("#destinationWarning"), true);
   await page.selectOption("#field-preset", "P-TS-UK_V");
   assert.equal(await page.isVisible("#destinationWarning"), false);
+  await page.fill("#field-fee", "30");
   await address.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-output/draft-address.png" });
   await page.check('#workForm [type="checkbox"]');
@@ -149,7 +162,10 @@ try {
   await page.screenshot({ path: "test-output/proxy-compact.png" });
   await compact.getByRole("button", { name: "打印泰嘉面单" }).click();
   await page.waitForFunction(() => window.printCount === 4);
-  assert.equal(labels, 5);
+  assert.equal(labels, 4, "换号后重新下载，随后打印复用这份面单");
+  await compact.getByRole("button", { name: "打印泰嘉面单" }).click();
+  await page.waitForFunction(() => window.printCount === 5);
+  assert.equal(labels, 4, "连续重打不再请求物流商");
   await page.getByRole("button", { name: "图文卡片" }).click();
   await card.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -161,6 +177,33 @@ try {
   await go("orders");
   await page.fill("#workspaceSearch", "TS-TEST");
   await page.locator(".order-card-shipping").getByText("TRACK-UPDATED", { exact: true }).waitFor();
+  await go("tracking");
+  await page.fill("#workspaceSearch", "TS-TEST");
+  await page.getByRole("button", { name: "同步物流与费用" }).click();
+  await page.locator("tbody").getByText("CNY 31.59", { exact: true }).waitFor();
+  assert.match(await page.locator(".freight-totals").innerText(), /正式单 1 笔.*已获取账单 1 笔.*CNY 31.59/);
+  await page.screenshot({ path: "test-output/freight-list.png" });
+  await page.fill("#workspaceSearch", "LOCAL-GB-1234");
+  assert.match(await page.locator("tbody").innerText(), /TRACK-UPDATED[\s\S]*LOCAL-GB-1234[\s\S]*31.59[\s\S]*预计 CNY 30[\s\S]*已交当地派送/);
+  const [freight] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", { name: "导出运费核算表" }).click(),
+  ]);
+  const { readFile } = await import("node:fs/promises");
+  const csv = await readFile(await freight.path(), "utf8");
+  assert.match(csv, /TS-TEST.*TRACK-UPDATED.*LOCAL-GB-1234.*"30","CNY","31.59".*其他费用 3.20/);
+  assert.doesNotMatch(csv, /BILL1|Example Buyer|Example Street/);
+  await page.locator('[data-action="shipment"]').click();
+  const info = page.locator(".carrier-reconciliation");
+  assert.match(await info.innerText(), /LOCAL-GB-1234[\s\S]*31.59[\s\S]*运费 28.39 · 其他费用 3.20[\s\S]*已交当地派送/);
+  await page.locator("#workDialog").getByRole("button", { name: "同步物流与费用" }).click();
+  await info.waitFor();
+  await info.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-output/carrier-sync.png" });
+  await page.locator("#workDialog [data-close]").first().click();
+  await go("proxyPrint");
+  await page.fill("#workspaceSearch", "LOCAL-GB-1234");
+  await card.getByText("LOCAL-GB-1234", { exact: true }).waitFor();
+  await page.screenshot({ path: "test-output/carrier-numbers.png" });
   assert.deepEqual(errors, []);
   console.log("三家模拟下单、目的地核对、缺货时打印与下载、追踪号补查和撤销回退通过");
 } finally { await browser.close(); }
