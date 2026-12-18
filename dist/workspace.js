@@ -882,11 +882,12 @@ export class WorkspaceUI {
     return `<div class="order-cards">${rows.map((o) => {
       const items = orderItems(o);
       const shipment = this.data?.shipments.find((s) => s.orderId === o.id && s.live && s.status !== "已取消");
-      return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span></div></header>
+      const readyStockPdf = o.sourceType === "pdf" && o.status === "待选物流" && o.stockStatus === "有货";
+      return `<article class="order-card" data-order="${esc(o.id)}"><header><label><input type="checkbox" class="order-check" value="${esc(o.id)}" aria-label="选择 ${esc(o.externalId || o.number)}" ${this.selected.has(o.id) ? "checked" : ""}><strong>${esc(o.externalId || o.number)}</strong></label><div class="order-card-tags"><span class="tag">${esc(o.craftCategory)}</span>${tag(o.status)}${readyStockPdf ? stockTag(o.stockStatus) : `<span class="tag ${o.processed ? "good" : "warn"}">${o.processed ? "已处理" : "未处理"}</span>`}</div></header>
         <div class="order-card-body"><div class="order-card-images" aria-label="${esc(o.externalId || o.number)} 的全部商品图片">${items.map((item, index) => `<figure>${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<figcaption>${esc(item.title || `商品 ${index + 1}`)} × ${esc(item.quantity)}</figcaption>${btn("上传清晰大图", "upload-clear-image", `${o.id}|${index}`)}</figure>`).join("")}</div><div class="order-card-buyer"><strong>${esc(o.recipient)}</strong><span>${esc(o.store)}</span><small>${esc(o.country)} · ${esc(o.state || o.city)}</small></div><strong class="order-card-amount">${esc(o.currency)} ${o.amount}</strong></div>
         <div class="order-card-details">${items.map((item, index) => `<dl aria-label="第 ${index + 1} 件商品信息"><div><dt>颜色</dt><dd>${esc(itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]))}</dd></div><div><dt>尺寸</dt><dd>${esc(itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]))}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div class="order-card-customization"><dt>定制内容</dt><dd>${esc(item.customization?.trim() ? item.customization : "未填写")}</dd></div></dl>`).join("")}</div>
         ${shipment ? `<div class="order-card-shipping" data-card-shipment="${esc(shipment.id)}">${liveSummary(shipment, this.data.presets, true)}</div>` : ""}
-        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions"><button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${o.status === "待复核" ? btn("确认复核", "confirm-review", o.id, true) : btn("查看详情", "order", o.id)}${deleteOrderButton(o)}</div></footer></article>`;
+        <footer><small>${items.length} 种 / ${o.quantity} 件${o.deadline ? ` · ${esc(o.deadline)} 前发货` : ""}</small><div class="order-card-actions">${readyStockPdf ? btn("去选择物流", "goto-shipping-order", o.id, true) : `<button type="button" class="action-button processing-toggle ${o.processed ? "is-processed" : ""}" data-action="toggle-processed" data-id="${esc(o.id)}" aria-pressed="${Boolean(o.processed)}" aria-label="切换订单 ${esc(o.externalId || o.number)} 的处理状态">${o.processed ? "已处理" : "未处理"}</button>${o.status === "待复核" ? btn("确认复核", "confirm-review", o.id, true) : btn("查看详情", "order", o.id)}`}${deleteOrderButton(o)}</div></footer></article>`;
     }).join("")}</div>`;
   }
   craftCategoryNames(name) {
@@ -1442,7 +1443,7 @@ export class WorkspaceUI {
                 `<tr class="${o?.id === r.id ? "selected-row" : ""}"><td>${esc(r.number)}<small>${esc(r.product)}</small></td><td>${esc(r.recipient)}</td><td>${esc(r.country)}</td><td><div class="row-actions">${btn("选择", "select", r.id)}${deleteOrderButton(r)}</div></td></tr>`,
             ),
           ),
-      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc([destination(o), o.city].filter(Boolean).join(" / "))}</dd></dl>${this.shippingProducts(o)}<div class="notice">正式申请单号后，订单进入“非库存货 → 缺货”，到货后请手动标记为有货。演练单仍按 SKU 和库存数量核对。</div><div class="page-actions">${btn("复核与编辑", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请先在“全部订单”完成复核。"))}</div>` +
+      )}${this.panel("订单摘要与发货准备", o ? `<div class="panel-padding"><h3>${esc(o.number)}</h3>${tag(o.status)}<dl class="definition-list"><dt>收件人</dt><dd>${esc(o.recipient)}</dd><dt>目的地</dt><dd>${esc([destination(o), o.city].filter(Boolean).join(" / "))}</dd></dl>${this.shippingProducts(o)}<div class="notice">${o.sourceType === "pdf" && o.stockStatus === "有货" ? "此订单 SKU 库存充足，可直接准备发货；正式制单时扣减库存。" : "申请正式物流单号后，可在代打单中跟踪到货、打印和发货。"}</div><div class="page-actions">${btn("检查与编辑资料", "edit-order", o.id)}${deleteOrderButton(o)}${btn("准备发货", "shipping-draft", o.id, true)}</div></div>` : empty("没有待选择物流的订单", "请上传订单，库存充足的 PDF 订单会直接进入此环节。"))}</div>` +
       this.panel(submitted.length && submitted.every(({ shipment }) => shipment.live.provider === "takesend")
         ? "已提交泰嘉的订单" : "最近已提交的正式订单", submitted.length
         ? table(["业务单号", "物流商 / 渠道", "物流商单号", "物流单号", "订单状态", "操作"], submitted.map(({ order, shipment }) =>
@@ -2553,6 +2554,11 @@ export class WorkspaceUI {
         break;
       case "order":
         this.orderDetail(id);
+        break;
+      case "goto-shipping-order":
+        this.navigate("shipping");
+        this.selection = id;
+        this.render();
         break;
       case "confirm-review": {
         const order = this.data.orders.find((row) => row.id === id && !row.archived);

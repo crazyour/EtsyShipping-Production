@@ -125,12 +125,12 @@ test("已核对的 PDF 现货订单保存后直达待选择物流，制单时才
   assert.equal(shipment.proxyPrintType, "库存货");
   assert.equal(shipment.deductions.reduce((sum, row) => sum + row.quantity, 0), 7);
 });
-test("未经上传表单确认的 PDF 草稿仍停留待复核", () => {
+test("已保存的 PDF 现货旧单无需二次复核", () => {
   const store = new WorkspaceStore(memory());
   store.saveCatalog("inventory", { sku: "LD-443-6-bells", quantity: 4 });
   store.saveCatalog("inventory", { sku: "LD-389- ring bells", quantity: 3 });
   const id = store.saveOrder(draftFromExtraction(extracted(), source, {}, [], store.data.inventory));
-  assert.equal(store.data.orders.find((row) => row.id === id).status, "待复核");
+  assert.equal(store.data.orders.find((row) => row.id === id).status, "待选物流");
 });
 test("PDF 保存时重核整单数量，缺货仍待复核；旧已核对现货单自动转入待选物流", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
@@ -335,7 +335,7 @@ test("invalid item edits and missing order total cannot silently save zero or pa
 });
 test("bulk review is atomic and does not discard multi-item bindings", () => {
   const store = new WorkspaceStore(memory()), draft = draftFromExtraction(extracted(), source, {});
-  draft.items[0].sku = "BM-01"; draft.items[1].sku = "NP-01";
+  draft.items[0].sku = "MISSING-1"; draft.items[1].sku = "MISSING-2";
   const id = store.saveOrder(draft);
   assert.throws(() => store.reviewOrders([id, "nonexistent"]));
   assert.equal(store.data.orders.find((o) => o.id === id).status, "待复核");

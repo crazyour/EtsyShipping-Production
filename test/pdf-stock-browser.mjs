@@ -57,8 +57,13 @@ try {
   assert.equal(order.status, "待选物流");
   assert.equal(order.stockStatus, "有货");
   assert.equal(saved.inventory.find((row) => row.sku === "READY-1").quantity, 2);
-  await page.locator('#sidebar [data-page="shipping"]').click();
+  await page.locator('#sidebar [data-page="orders"]').click();
+  const card = page.locator(`.order-card[data-order="${order.id}"]`);
+  assert.match(await card.innerText(), /待选物流/);
+  assert.equal(await card.locator('[data-action="toggle-processed"], [data-action="confirm-review"]').count(), 0);
+  await card.locator('[data-action="goto-shipping-order"]').click();
   assert.match(await page.locator("#pageContent").innerText(), /STOCK-DIRECT-1/);
+  assert.equal(await page.locator('#sidebar [data-page="shipping"]').getAttribute("aria-current"), "page");
   await page.locator(`[data-action="select"][data-id="${order.id}"]`).click();
   await page.locator(`[data-action="shipping-draft"][data-id="${order.id}"]`).click();
   await page.locator("#field-provider").selectOption("泰嘉物流");

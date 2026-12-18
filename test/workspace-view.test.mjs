@@ -32,6 +32,17 @@ test("multi-item order cards render every product image", () => {
   assert.match(html, /data-image-file="IMG-2"/);
 });
 
+test("stocked PDF order cards link directly to shipping without a processing or review button", () => {
+  const html = WorkspaceUI.prototype.orderCards.call({ selected: new Set(), data: { shipments: [] } }, [{
+    id: "ORDER-STOCK", number: "ETSY-123", externalId: "123", sourceType: "pdf", status: "待选物流",
+    stockStatus: "有货", craftCategory: "普货", recipient: "Buyer", store: "Store", country: "US",
+    currency: "USD", amount: 30, quantity: 1, items: [{ title: "Item", sku: "STOCK-1", quantity: 1 }],
+  }]);
+  assert.match(html, /data-action="goto-shipping-order"[^>]*>去选择物流<\/button>/);
+  assert.doesNotMatch(html, /未处理|确认复核|data-action="toggle-processed"/);
+  assert.match(html, /class="order-check" value="ORDER-STOCK"/);
+});
+
 test("available proxy-print cards expose item checks and direct print actions", () => {
   const order = {
     id: "ORDER-1", number: "ORDER-1", externalId: "123", craftCategory: "普货", status: "仓库处理中",

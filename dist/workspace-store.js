@@ -281,7 +281,7 @@ function syncOrderDefaults(data) {
       order.amountBasis = "subtotal";
     }
     if (!Object.hasOwn(order, "stockStatus")) order.stockStatus = "有货";
-    if (order.sourceType === "pdf" && order.status === "待复核" && order.source?.confirmedAt &&
+    if (order.sourceType === "pdf" && order.status === "待复核" &&
         !orderInventoryCheck(data, order).shortages.length) {
       order.stockStatus = "有货";
       order.status = "待选物流";
@@ -1061,7 +1061,7 @@ export class WorkspaceStore {
         updatedAt: now(),
         attachments: values.attachments || old?.attachments || [],
       };
-      if (order.sourceType === "pdf" && order.source?.confirmedAt) {
+      if (order.sourceType === "pdf") {
         order.stockStatus = orderInventoryCheck(d, order).shortages.length ? "缺货" : "有货";
         if (order.stockStatus === "有货") order.status = "待选物流";
       }
