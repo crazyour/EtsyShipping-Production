@@ -217,10 +217,15 @@ function liveSummary(shipment, presets = [], orderCard = false) {
 function selectedLabelSize(shipment, choices) {
   return choices?.get(shipment.id) || (shipment.labelSettings?.paper === "100×100mm" ? "100-100" : "100-150");
 }
+export function takesendShortOnlyPaperError(raw) {
+  const response = String(raw || "");
+  return /只支持[\s\S]*?(?:LABEL\(\s*100\s*[*×x]\s*100\s*\)|100-100)/i.test(response) &&
+    !/(?:LABEL\(\s*100\s*[*×x]\s*150\s*\)|100-150)/i.test(response);
+}
 function officialPrintButton(shipment, choices, primary = false, actualPapers = []) {
   const picker = shipment.live?.provider === "takesend"
     ? `<label class="label-size-picker">面单模板<select data-label-size="${esc(shipment.id)}" aria-label="面单模板 ${esc(shipment.live.corpBillid)}">
-      ${options([["100-100", "10×10 cm（短版）"], ["100-150", "10×15 cm（长版）"], ...actualPapers.map((row) => [`code:${row.code}`, `泰嘉：${row.name || "未命名"}（${row.code}）`])], selectedLabelSize(shipment, choices))}</select></label>${btn("查看可用模板", "load-takesend-papers", shipment.id)}` : "";
+      ${options([["100-100", "10×10 cm（短版）"], ["100-150", "10×15 cm（长版，需渠道支持）"], ...actualPapers.map((row) => [`code:${row.code}`, `泰嘉：${row.name || "未命名"}（${row.code}）`])], selectedLabelSize(shipment, choices))}</select></label>${btn("查看可用模板", "load-takesend-papers", shipment.id)}` : "";
   return picker + btn(`打印${liveName(shipment)}面单`, "print-official", shipment.id, primary);
 }
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
@@ -2850,8 +2855,17 @@ export class WorkspaceUI {
           if (!this.dialog.open) this.lookupPendingTracking(id);
         } catch (error) {
           if (typeof error.carrierResponse === "string") {
+            const shipment = this.data.shipments.find((row) => row.id === id);
+            const shortOnly = shipment?.live?.provider === "takesend" &&
+              selectedLabelSize(shipment, this.labelSizes) === "100-150" &&
+              takesendShortOnlyPaperError(error.carrierResponse);
+            if (shortOnly) {
+              this.labelSizes ||= new Map();
+              this.labelSizes.set(id, "100-100");
+              sizePickers.forEach((select) => { select.value = "100-100"; });
+            }
             this.dialogForm("物流商面单接口返回",
-              `<pre class="carrier-raw-response">${esc(error.carrierResponse)}</pre>`,
+              `${shortOnly ? '<p class="notice" role="status">泰嘉明确回复：这条物流渠道只支持 10×10 cm 官方面单，不能打印 10×15 cm 长版。已切换到 10×10 cm；关闭后重新点击打印即可。若要真正的 10×15 cm 官方面单，需联系泰嘉为该渠道开通相应标签格式。</p>' : ""}<pre class="carrier-raw-response">${esc(error.carrierResponse)}</pre>`,
               null, "", true);
             break;
           }

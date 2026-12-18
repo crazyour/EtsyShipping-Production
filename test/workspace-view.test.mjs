@@ -1,6 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { freightSummary, freightRows, shippingAddress, destinationWarning, customsDeclarationDetails, itemVariationValue, pickingOrderHeader, WorkspaceUI } from "../dist/workspace.js";
+import { freightSummary, freightRows, shippingAddress, destinationWarning, customsDeclarationDetails, itemVariationValue, pickingOrderHeader, takesendShortOnlyPaperError, WorkspaceUI } from "../dist/workspace.js";
+
+test("泰嘉明确只支持短版时提示渠道限制并预选可用模板", async () => {
+  const raw = '<?xml version="1.0"?><printlabel><Ack>false</Ack><Errror>打印标签异常：只支持【LABEL(100*100),A4】纸张</Errror></printlabel>';
+  assert.equal(takesendShortOnlyPaperError(raw), true);
+  assert.equal(takesendShortOnlyPaperError("只支持【LABEL(100*100),LABEL(100*150)】纸张"), false);
+  const originalDocument = globalThis.document;
+  const picker = { dataset: { labelSize: "SHP-1" }, value: "100-150", disabled: false };
+  let dialog = "";
+  globalThis.document = { querySelectorAll: () => [picker] };
+  try {
+    const ui = Object.assign(Object.create(WorkspaceUI.prototype), {
+      ready: true, store: { data: { shipments: [{ id: "SHP-1", live: { provider: "takesend" } }] } },
+      labelSizes: new Map([["SHP-1", "100-150"]]), dialog: { open: false },
+      async printOfficialLabel() { throw Object.assign(new Error("渠道不支持"), { carrierResponse: raw }); },
+      dialogForm(_title, body) { dialog = body; },
+    });
+    await ui.action("print-official", "SHP-1");
+    assert.equal(ui.labelSizes.get("SHP-1"), "100-100");
+    assert.equal(picker.value, "100-100");
+    assert.equal(picker.disabled, false);
+    assert.match(dialog, /只支持 10×10 cm 官方面单[\s\S]*关闭后重新点击打印/);
+    assert.match(dialog, /&lt;printlabel&gt;/);
+  } finally { globalThis.document = originalDocument; }
+});
 
 test("order cards read inline size and color fields from extracted variation text", () => {
   const variation = "Material Steel Primary Color Rust Size 25 x 18 cm Finish Matte";
