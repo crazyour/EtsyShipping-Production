@@ -46,6 +46,10 @@ try {
   await page.locator("#password").fill("admin");
   await page.locator("#loginButton").click();
   await page.locator("#pageContent h1").waitFor();
+  const desktopNav = await page.locator("#sidebar").boundingBox();
+  const desktopMain = await page.locator(".app-main").boundingBox();
+  assert.ok(desktopNav.width >= 1400 && desktopMain.y >= desktopNav.y + desktopNav.height,
+    "desktop navigation sits horizontally above the workspace");
   await mkdir("test-output", { recursive: true });
   await page.screenshot({
     path: "test-output/dashboard-desktop.png",
@@ -404,6 +408,10 @@ try {
     "mobile page overflow",
   );
   await page.locator("#menuButton").click();
+  const mobileNav = await page.locator("#sidebar").boundingBox();
+  assert.ok(mobileNav.x >= -1 && mobileNav.x <= 1 && mobileNav.width >= 375 && mobileNav.y >= 70,
+    "mobile navigation opens below the header across the screen");
+  await page.screenshot({ path: "test-output/navigation-mobile-open.png" });
   await navigate("orders");
   await page.screenshot({
     path: "test-output/orders-mobile.png",
