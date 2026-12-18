@@ -1066,7 +1066,7 @@ export class WorkspaceUI {
       field("customization", "定制内容（刻字、姓名等，可选）", "textarea", { maxLength: 8000 }),
       field("amount", "订单金额（Subtotal，不含平台代扣税）", "number", { min: 0, required: true }),
       field("currency", "币种", "select", {
-        options: [["", "请选择币种"], ...new Set(["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", ...ORDER_CURRENCIES])], required: true,
+        options: [["", "请选择币种"], ...new Set(["USD", "GBP", "IDR", "PHP", "EUR", "CNY", "JPY", "CAD", "AUD", ...ORDER_CURRENCIES])], required: true,
       }),
       field("weight", "预估重量(g)", "number", { min: 0 }),
       field("deadline", "最晚发货日", "date"),
@@ -1918,7 +1918,7 @@ export class WorkspaceUI {
       if (p.profit != null) { count++; total += p.profit; }
       const rate = p.rates[o.currency];
       const rateHint = o.currency === "CNY" ? "" : rate
-        ? `${o.profitInputs?.rates?.[o.currency] ? "已锁定" : "参考汇率"} ${esc(Number(rate))}` : "待填汇率";
+        ? `${o.profitInputs?.rates?.[o.currency] ? "已锁定结汇汇率" : "参考汇率×95%"} ${esc(Number(rate))}` : "待填汇率";
       const sync = p.parcels.filter((s) => !s.carrierSync?.bill && s.live.provider !== "jiehang");
       const source = p.complete ? (p.parcels.some((s) => s.carrierSync.bill.checkedAt !== s.carrierSync.checkedAt) ? "沿用上次账单" : "物流商账单")
         : p.shipping != null ? "手动录入" : p.parcels.length ? "待出账" : "暂无账单";
@@ -1928,21 +1928,23 @@ export class WorkspaceUI {
         <td><button type="button" class="cell-link" data-action="order" data-id="${esc(o.id)}">${esc(o.externalId || o.number)}</button>
           <small>${esc(o.store)} · ${esc(o.buyerName || o.recipient)}</small></td>
         <td>${esc(o.currency)} ${esc(p.received)}<small>${o.profitInputs?.received != null ? "实际收款" : "税前订单金额"}</small></td>
-        <td><strong>${yuan(p.income)}</strong><small>${rateHint}</small></td>
+        <td>${yuan(p.platformFee)}<small>平台手续费 ${esc(p.platformFeeRate)}%</small></td>
+        <td>${yuan(p.adFee)}<small>广告费预估 ${esc(p.adFeeRate)}%</small></td>
+        <td><strong>${yuan(p.netIncome)}</strong><small>${rateHint}${p.income == null ? "" : ` · 扣费前 ${yuan(p.income)}`}</small></td>
         <td>${yuan(p.shipping)}<small>${source}</small>${sync.map((s) => `<button type="button" class="cell-link" data-action="sync-shipment" data-id="${esc(s.id)}">同步运费${sync.length > 1 ? " " + esc(s.live.corpBillid) : ""}</button>`).join("")}</td>
         <td>${p.cost == null ? '<span class="muted">未填写</span>' : yuan(p.cost)}</td>
         <td>${earnings}</td>
         <td><div class="row-actions">${btn(p.cost == null ? "填写成本" : "编辑核算", "edit-profit", o.id, p.cost == null)}</div></td></tr>`);
     }
-    const fx = [reference && `欧洲央行参考汇率 · ${esc(reference.date)}`, this.rateError || (!reference && "正在读取参考汇率…")].filter(Boolean).join(" · ");
+    const fx = [reference && `欧洲央行参考汇率 × 95% 预估结汇 · ${esc(reference.date)}`, this.rateError || (!reference && "正在读取参考汇率…")].filter(Boolean).join(" · ");
     return this.heading("订单利润", btn("人工回填记录", "return-history")) +
       this.panel("逐单核算", this.toolbar(`<div class="profit-rate">${fx} ${btn("更新汇率", "refresh-rates")}</div>`,
         "搜索订单号、店铺、顾客姓名、地址或物流单号") +
         `<div class="profit-summary"><span>当前筛选 ${rows.length} 笔　已核算 ${count} 笔　待补全 ${rows.length - count} 笔</span>
           <span>已核算利润合计　<strong class="profit-value ${total < 0n ? "loss" : ""}">${count ? yuan(total) : "—"}</strong></span></div>
-          <div class="profit-table">${rows.length ? table(["订单 / 店铺", "收款原币", "折合人民币", "物流运费", "产品成本", "利润", "操作"], rows)
+          <div class="profit-table">${rows.length ? table(["订单 / 店铺", "订单金额原币", "平台手续费", "广告费预估", "预估到账人民币", "物流运费", "产品成本", "利润", "操作"], rows)
             : empty("没有符合条件的订单", this.query ? "请检查搜索内容或清空搜索。" : "导入订单后即可逐笔核算利润。")}</div>
-          <p class="profit-note">利润 = 人民币收款 − 物流运费 − 整单产品成本。默认按税前订单金额估算，未另扣平台费。可按实际到账金额和结算汇率调整。</p>`);
+          <p class="profit-note">预估到账人民币 = 税前订单金额 × 75% ×（当前参考汇率 × 95%）；其中平台手续费按 16%、广告费暂按 9% 估算，合计扣费 25%。利润再减物流运费和产品成本。若手填金额已扣费用，可将对应比例改为 0。</p>`);
   }
   editProfit(id) {
     const order = this.data.orders.find((o) => o.id === id);
@@ -1950,19 +1952,24 @@ export class WorkspaceUI {
     const current = orderProfit(order, this.data.shipments, this.referenceRates?.rates);
     const codes = Object.keys(current.rates);
     const saved = order.profitInputs || {};
+    const editedRates = new Set();
     const inputs = (values) => profitInputs({
       cost: values.cost, received: values.received, freight: current.complete ? undefined : values.freight,
-      rates: Object.fromEntries(codes.map((code) => [code, values["rate" + code]])),
+      platformFeeRate: values.platformFeeRate, adFeeRate: values.adFeeRate,
+      rates: Object.fromEntries(codes.filter((code) => editedRates.has(code) || saved.rates?.[code] != null)
+        .map((code) => [code, values["rate" + code]])),
     });
     this.dialogForm("订单核算 · " + (order.externalId || order.number),
       `<p>${esc(order.store)} · ${esc(order.buyerName || order.recipient)}　${esc(order.product)} × ${esc(order.quantity)}</p>
       ${fields([
         field("cost", "整单产品成本（人民币）", "number", { min: 0 }),
-        field("received", `实际收款（${order.currency}，选填）`, "number", { min: 0 }),
+        field("received", `实际成交额（${order.currency}，未扣费用，选填）`, "number", { min: 0 }),
+        field("platformFeeRate", "平台手续费（%，默认 16）", "number", { min: 0, max: 100, step: 0.01 }),
+        field("adFeeRate", "广告费预估（%，默认 9；合计扣费 25）", "number", { min: 0, max: 100, step: 0.01 }),
         ...codes.map((code) => field("rate" + code, `1 ${code} 折合人民币`, "number", { min: 0 })),
         ...(!current.complete ? [field("freight", "整单物流运费（人民币，选填）", "number", { min: 0 })] : []),
-      ], { ...saved, ...Object.fromEntries(codes.map((code) => ["rate" + code, current.rates[code]])) })}
-      <p class="muted">收款留空时按税前金额 ${esc(order.currency)} ${esc(order.amount)} 计算。${codes.length ? "保存后锁定已填汇率，可按结算记录修改。" : ""}${current.complete ? "运费取自物流商账单。" : "账单齐全后自动采用物流商运费。"}成本未填时暂不计算利润。</p>
+      ], { ...saved, platformFeeRate: current.platformFeeRate, adFeeRate: current.adFeeRate, ...Object.fromEntries(codes.map((code) => ["rate" + code, current.rates[code]])) })}
+      <p class="muted">成交额留空时按税前金额 ${esc(order.currency)} ${esc(order.amount)} 计算。默认先扣 25% 再按参考汇率的 95% 换算；手动修改汇率后会锁定，清空已锁定汇率可恢复自动估算。手填汇率不再乘 95%。若填写的金额已扣费用，请将对应比例设为 0。${current.complete ? "运费取自物流商账单。" : "账单齐全后自动采用物流商运费。"}成本未填时暂不计算利润。</p>
       <div class="profit-preview" role="status" id="profitPreview"></div>`,
       async (values) => {
         await this.store.saveOrderProfit(id, inputs(values));
@@ -1975,10 +1982,14 @@ export class WorkspaceUI {
         try {
           const draft = inputs(Object.fromEntries(new FormData(form)));
           const p = orderProfit({ ...order, profitInputs: draft }, current.parcels, this.referenceRates?.rates);
-          preview.textContent = `收款 ${yuan(p.income)}　运费 ${yuan(p.shipping)}　成本 ${yuan(p.cost)}　利润 ${p.profit == null ? "待补" + p.missing.join("、") : yuan(p.profit)}`;
+          preview.textContent = `扣费前 ${yuan(p.income)}　平台费 ${yuan(p.platformFee)}　广告费 ${yuan(p.adFee)}　预估到账 ${yuan(p.netIncome)}　运费 ${yuan(p.shipping)}　成本 ${yuan(p.cost)}　利润 ${p.profit == null ? "待补" + p.missing.join("、") : yuan(p.profit)}`;
         } catch (error) { preview.textContent = error.message; }
       };
-      form.addEventListener("input", update);
+      form.addEventListener("input", (event) => {
+        const code = event.target.name?.slice(4);
+        if (event.target.name?.startsWith("rate") && codes.includes(code)) editedRates.add(code);
+        update();
+      });
       form.elements.cost.focus();
       update();
     });

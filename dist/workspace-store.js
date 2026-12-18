@@ -38,9 +38,9 @@ export function workspaceFileIds(data) {
     ...(data.inventory || []).map((row) => row.imageFileId),
   ].filter(Boolean))];
 }
-export const ORDER_CURRENCIES = typeof Intl.supportedValuesOf === "function"
-  ? Intl.supportedValuesOf("currency")
-  : ["USD", "EUR", "GBP", "CNY", "JPY", "CAD", "AUD", "NZD", "CHF", "HKD", "SGD"];
+export const ORDER_CURRENCIES = [...new Set(["USD", "GBP", "IDR", "PHP",
+  ...(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("currency")
+    : ["EUR", "CNY", "JPY", "CAD", "AUD", "NZD", "CHF", "HKD", "SGD"])])];
 export const ORDER_STATES = [
   "待复核",
   "待选物流",
