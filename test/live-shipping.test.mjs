@@ -397,6 +397,45 @@ test("泰嘉按所选渠道返回的纸张编码打印面单", async () => {
   }
 });
 
+test("泰嘉通用 LABEL 尺寸也可打印，并在确实缺少时列出实际模板", async () => {
+  const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+  process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 19).toString("base64");
+  try {
+    const requested = [];
+    let papers = [
+      { pagerCode: "LABEL(100*100)", pagerName: "标签纸" },
+      { pagerCode: "LONG_150", pagerName: "LABEL(100*150)" },
+    ];
+    const f = fixture(async (url, options) => {
+      if (String(url).includes("getPageLabelByChannelCode"))
+        return Response.json({ StatusCode: true, pagerList: papers });
+      if (String(url).includes("getOrderPrintLabel")) {
+        requested.push(/<paper>([^<]+)<\/paper>/.exec(new URLSearchParams(options.body).get("xml"))[1]);
+        return new Response('<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/test.pdf</printurl></printlabel>');
+      }
+      return new Response("%PDF-1.4\nfixture");
+    });
+    await createLogisticsConfigService(f.run).save("takesend", { clientId: "CID", authToken: "TOKEN", apiBaseUrl: "http://k5.takesend.com:8180" }, "admin");
+    f.data.shipments.push({ id: "SHP-GENERIC", orderId: "ORD-LIVE", events: [], status: "待交运", weight: 100, fee: 0,
+      channel: "GENERIC", labelSettings: { paper: "100×100mm" }, live: { provider: "takesend", corpBillid: "CORP1" } });
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    assert.deepEqual((await f.service.paperOptions("SHP-GENERIC")).papers, [
+      { code: "LABEL(100*100)", name: "标签纸" }, { code: "LONG_150", name: "LABEL(100*150)" },
+    ]);
+    await f.service.label("SHP-GENERIC", "100-100");
+    await f.service.label("SHP-GENERIC", "100-150");
+    await f.service.label("SHP-GENERIC", "code:LABEL(100*100)");
+    assert.deepEqual(requested, ["LABEL(100*100)", "LONG_150", "LABEL(100*100)"]);
+    papers = [{ pagerCode: "A4", pagerName: "A4 纸" }];
+    f.data.shipments.at(-1).channel = "ONLY-A4";
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    await assert.rejects(f.service.label("SHP-GENERIC", "100-100"), /可用模板：A4 纸（A4）/);
+  } finally {
+    if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
+    else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
+  }
+});
+
 test("泰嘉拒绝长版时保留原始返回，不自动改选短版", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 15).toString("base64");
@@ -843,7 +882,7 @@ test("泰嘉可连续选择短版、长版、短版，按所选尺寸调用模�
   shortOnly = true;
   f.data.shipments[0].channel = "SHORT-ONLY";
   f.values.set(workspacePrefix() + ":data", JSON.stringify(f.data));
-  await assert.rejects(f.service.label("SHP-SIZE", "100-150"), /切换另一尺寸/);
+  await assert.rejects(f.service.label("SHP-SIZE", "100-150"), /可用模板：E邮宝短（SQUARE）/);
   await f.service.label("SHP-SIZE", "100-100");
   assert.equal(papers.at(-1), "SQUARE");
 });

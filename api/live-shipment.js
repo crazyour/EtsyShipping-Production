@@ -9,6 +9,12 @@ export default async function handler(request, response) {
     const actor = await requireAdmin(request);
     const service = createLiveShippingService();
     const url = new URL(request.url, "http://localhost");
+    if (request.method === "GET" && url.searchParams.has("paperOptions")) {
+      const result = await service.paperOptions(url.searchParams.get("paperOptions"));
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" });
+      response.end(JSON.stringify(result));
+      return;
+    }
     if (request.method === "GET" && url.searchParams.has("label")) {
       const { bytes, type } = await service.label(url.searchParams.get("label"), url.searchParams.get("paper") ?? undefined);
       response.writeHead(200, { "Content-Type": type, "Content-Disposition": "inline", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });

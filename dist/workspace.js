@@ -217,10 +217,10 @@ function liveSummary(shipment, presets = [], orderCard = false) {
 function selectedLabelSize(shipment, choices) {
   return choices?.get(shipment.id) || (shipment.labelSettings?.paper === "100×100mm" ? "100-100" : "100-150");
 }
-function officialPrintButton(shipment, choices, primary = false) {
+function officialPrintButton(shipment, choices, primary = false, actualPapers = []) {
   const picker = shipment.live?.provider === "takesend"
-    ? `<label class="label-size-picker">面单尺寸<select data-label-size="${esc(shipment.id)}" aria-label="面单尺寸 ${esc(shipment.live.corpBillid)}">
-      ${options([["100-100", "10×10 cm（短版）"], ["100-150", "10×15 cm（长版）"]], selectedLabelSize(shipment, choices))}</select></label>` : "";
+    ? `<label class="label-size-picker">面单模板<select data-label-size="${esc(shipment.id)}" aria-label="面单模板 ${esc(shipment.live.corpBillid)}">
+      ${options([["100-100", "10×10 cm（短版）"], ["100-150", "10×15 cm（长版）"], ...actualPapers.map((row) => [`code:${row.code}`, `泰嘉：${row.name || "未命名"}（${row.code}）`])], selectedLabelSize(shipment, choices))}</select></label>${btn("查看可用模板", "load-takesend-papers", shipment.id)}` : "";
   return picker + btn(`打印${liveName(shipment)}面单`, "print-official", shipment.id, primary);
 }
 const deleteOrderButton = (order) => `<button type="button" class="action-button danger" data-action="delete-order" data-id="${esc(order.id)}" aria-label="删除订单 ${esc(order.externalId || order.number)}">删除订单</button>`;
@@ -359,7 +359,7 @@ export class WorkspaceUI {
       if (image) this.openImageViewer(image).catch((err) => this.toast(err.message));
       else if (e.target.closest("[data-close]")) this.dialog.close();
       else {
-        const control = e.target.closest('[data-action="print-official"]');
+        const control = e.target.closest('[data-action="print-official"], [data-action="load-takesend-papers"]');
         if (control) this.action(control.dataset.action, control.dataset.id, control)
           .catch((err) => this.toast(err.message));
       }
@@ -965,7 +965,7 @@ export class WorkspaceUI {
       const dispatch = shipment && order.status === "仓库处理中" ? btn("发货", "ship-order", shipment.id) : "";
       const officialActions = available && shipment?.live
         ? btn("刷新物流单号", "refresh-proxy-tracking", shipment.id) + dispatch +
-          (shipment.live.provider === "takesend" ? "" : officialPrintButton(shipment, this.labelSizes, true)) : "";
+          (shipment.live.provider === "takesend" ? "" : officialPrintButton(shipment, this.labelSizes, true, this.takesendPaperOptions?.get(shipment.id))) : "";
       const toggle = !available || type === "非库存货" || order.proxyStockManual
         ? `<button type="button" class="action-button proxy-stock-toggle${available ? "" : " primary"}" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} ${available ? "改为缺货" : "确认有货"}">${available ? "改为缺货" : "确认有货"}</button>`
         : "";
@@ -1450,7 +1450,7 @@ export class WorkspaceUI {
           "<tr><td>" + esc(order.number) + "</td><td>" + liveName(shipment) + "<small>" + esc(shipment.channel) + "</small></td><td>" + esc(shipment.live.corpBillid) +
           "</td><td>" + esc(shipment.tracking || "承运商暂未返回") +
           "</td><td>" + tag(order.status) + "</td><td><div class=\"row-actions\">" +
-          btn("查看订单", "order", order.id) + officialPrintButton(shipment, this.labelSizes) +
+          btn("查看订单", "order", order.id) + officialPrintButton(shipment, this.labelSizes, false, this.takesendPaperOptions?.get(shipment.id)) +
           (order.status === "仓库处理中" ? btn(`撤销${liveName(shipment)}并退回`, "cancel-live-shipment", shipment.id) : "") +
           "</div></td></tr>"))
         : empty("暂无已提交的正式订单", "成功提交后可在这里查看订单与面单。")) +
@@ -1690,7 +1690,7 @@ export class WorkspaceUI {
       (t
         ? this.panel(
             "当前任务详情",
-            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p><div class="row-actions">${item.imageFileId ? btn("查看大图", "view-image", item.imageFileId) : ""}</div>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${t.dispatchFailure && t.status !== "已交运" ? `<p class="notice" role="status">发货失败 · ${esc(t.dispatchFailure.reason)}</p>` : ""}<div class="row-actions">${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}${!["已取消", "已交运"].includes(t.status) ? btn(t.dispatchFailure ? "重试发货" : "发货", "ship-order", t.shipmentId) + btn("记录发货失败", "dispatch-failure", t.id) : ""}</div></div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${taskShipment?.live ? `从${liveName(taskShipment)}正式接口获取原面单。` : "演练物流单无官方面单文件。"}</p>${taskShipment?.live ? officialPrintButton(taskShipment, this.labelSizes) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${taskShipment?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
+            `<div class="task-detail"><div>${orderItems(o || {}).map((item) => `<h3>${esc(item.title)} × ${esc(item.quantity)}</h3><p>规格：<span class="item-specification">${esc(item.variation?.trim() ? item.variation : "未提供")}</span></p><p>定制内容：<span class="item-customization">${esc(item.customization?.trim() ? item.customization : "未填写")}</span></p><div class="row-actions">${item.imageFileId ? btn("查看大图", "view-image", item.imageFileId) : ""}</div>`).join("")}<p class="muted">${esc(t.id)} · ${esc(t.warehouse)} · ${esc(t.owner || "未领取")}</p><p>实际重量：<strong>${t.weight || "待称重"} g</strong></p>${t.dispatchFailure && t.status !== "已交运" ? `<p class="notice" role="status">发货失败 · ${esc(t.dispatchFailure.reason)}</p>` : ""}<div class="row-actions">${actions[t.status] ? btn(actions[t.status], "task-next", t.id, true) : tag(t.status)}${!["已取消", "已交运"].includes(t.status) ? btn(t.dispatchFailure ? "重试发货" : "发货", "ship-order", t.shipmentId) + btn("记录发货失败", "dispatch-failure", t.id) : ""}</div></div><div class="print-options"><article><strong>物流商官方原面单</strong><p>${taskShipment?.live ? `从${liveName(taskShipment)}正式接口获取原面单。` : "演练物流单无官方面单文件。"}</p>${taskShipment?.live ? officialPrintButton(taskShipment, this.labelSizes, false, this.takesendPaperOptions?.get(taskShipment.id)) : '<button class="action-button" disabled>未连接物流商</button>'}</article><article><strong>演练包裹 / 转运标签</strong><p>标明 DEMO，仅用于流程演练。</p>${taskShipment?.live ? "" : btn("预览演练标签", "print-label", t.id)}</article><article><strong>仓库拣货单</strong><p>核对 SKU、规格和数量，不自动推进状态。</p>${btn("预览拣货单", "print-picking", t.id)}</article></div></div>`,
           )
         : "")
     );
@@ -1873,7 +1873,7 @@ export class WorkspaceUI {
     const canCancel = this.data.orders.some((order) => order.id === s.orderId && order.status === "仓库处理中");
     const actions = s.status === "已取消" ? "" : btn("人工同步 / 处理异常", "tracking-event", id) +
       (s.live ? syncButton(s, "sync-shipment-details") + btn(`从${liveName(s)}刷新追踪号`, "refresh-live-tracking", id) +
-        officialPrintButton(s, this.labelSizes) +
+        officialPrintButton(s, this.labelSizes, false, this.takesendPaperOptions?.get(s.id)) +
         (canCancel ? btn(`撤销${liveName(s)}并退回待选择物流`, "cancel-live-shipment", id) : "")
         : btn("取消演练物流单", "cancel-shipment", id));
     this.dialogForm(
@@ -2784,12 +2784,34 @@ export class WorkspaceUI {
           }, "确认发货");
         break;
       }
+      case "load-takesend-papers": {
+        if (el) el.disabled = true;
+        try {
+          const { papers } = await this.request(`/api/live-shipment?paperOptions=${encodeURIComponent(id)}`);
+          this.takesendPaperOptions ||= new Map();
+          this.takesendPaperOptions.set(id, papers);
+          for (const select of document.querySelectorAll("[data-label-size]")) {
+            if (select.dataset.labelSize !== id) continue;
+            const current = this.labelSizes?.get(id) || select.value;
+            while (select.options.length > 2) select.remove(2);
+            for (const paper of papers) select.add(new Option(`泰嘉：${paper.name || "未命名"}（${paper.code}）`, `code:${paper.code}`));
+            select.value = current;
+          }
+          this.toast(`已加载 ${papers.length} 种泰嘉模板，请从「面单模板」中选择。`);
+        } finally { if (el?.isConnected) el.disabled = false; }
+        break;
+      }
       case "download-official":
       case "print-official": {
         const downloading = action === "download-official";
         const originalText = el?.textContent;
         const sizePickers = [...document.querySelectorAll("[data-label-size]")]
           .filter((select) => select.dataset.labelSize === id);
+        const inlinePicker = sizePickers.find((select) => select.parentElement?.parentElement === el?.parentElement);
+        if (inlinePicker) {
+          this.labelSizes ||= new Map();
+          this.labelSizes.set(id, inlinePicker.value);
+        }
         sizePickers.forEach((select) => { select.disabled = true; });
         if (el) {
           el.disabled = true;

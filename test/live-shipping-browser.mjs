@@ -34,11 +34,14 @@ try {
   const tallPdf = await labelPage.pdf({ width: "100mm", height: "150mm" });
   await labelPage.close();
   let labels = 0, customShipment, customQueries = 0;
+  await context.route("**/api/live-shipment?paperOptions=*", (route) => route.fulfill({ json: {
+    papers: [{ code: "LABEL(100*100)", name: "泰嘉短版" }],
+  } }));
   await context.route("**/api/live-shipment?label=*", (route) => {
     labels++;
     if (customShipment && new URL(route.request().url()).searchParams.get("label") === customShipment)
       return route.fulfill({ contentType: "application/pdf", body:
-        new URL(route.request().url()).searchParams.get("paper") === "100-100" ? pdf : tallPdf });
+        ["100-100", "code:LABEL(100*100)"].includes(new URL(route.request().url()).searchParams.get("paper")) ? pdf : tallPdf });
     return route.fulfill({ contentType: "image/png", body: Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
@@ -154,11 +157,12 @@ try {
     page.getByRole("button", { name: "向泰嘉申请物流单号" }).click(),
   ]);
   const card = page.locator('.proxy-print-order[data-order="ORD-CUSTOM"]');
-  const printCustom = async (count, paper) => {
+  const printCustom = async (count, paper, silent = false) => {
     await go("warehouse");
     const task = (await shared.service.read()).data.tasks.find((t) => t.shipmentId === customShipment);
     await page.locator(`[data-action="select"][data-id="${task.id}"]`).click();
-    if (paper) await page.locator(".task-detail [data-label-size]").selectOption(paper);
+    if (paper && silent) await page.locator(".task-detail [data-label-size]").evaluate((select, value) => { select.value = value; }, paper);
+    else if (paper) await page.locator(".task-detail [data-label-size]").selectOption(paper);
     await page.locator(".task-detail").getByRole("button", { name: "打印泰嘉面单" }).click();
     await page.waitForFunction((n) => window.printCount === n, count);
     await go("proxyPrint");
@@ -210,6 +214,19 @@ try {
   await printCustom(7, "100-150");
   assert.equal(labels, 5, "切回长版只使用长版缓存");
   assert.match(await page.evaluate(() => window.printedPaper), /official-paper-tall/);
+  await printCustom(8, "100-100", true);
+  assert.match(await page.evaluate(() => window.printedPaper), /official-paper-square/);
+  await go("warehouse");
+  const templateTask = (await shared.service.read()).data.tasks.find((t) => t.shipmentId === customShipment);
+  await page.locator(`[data-action="select"][data-id="${templateTask.id}"]`).click();
+  await page.locator(".task-detail").getByRole("button", { name: "查看可用模板" }).click();
+  await page.locator('.task-detail [data-label-size] option[value="code:LABEL(100*100)"]').waitFor({ state: "attached" });
+  await page.locator(".task-detail [data-label-size]").selectOption("code:LABEL(100*100)");
+  await page.locator(".task-detail").getByRole("button", { name: "打印泰嘉面单" }).click();
+  await page.waitForFunction(() => window.printCount === 9);
+  assert.match(await page.evaluate(() => window.printedPaper), /official-paper-square/);
+  assert.equal(labels, 6, "泰嘉实际模板编码单独获取官方文件");
+  await go("proxyPrint");
   await page.getByRole("button", { name: "图文卡片" }).click();
   await card.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
