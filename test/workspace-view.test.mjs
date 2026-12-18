@@ -82,6 +82,9 @@ test("available proxy-print cards expose item checks and direct print actions", 
     query: "", compactProxy: true, data: { shipments: [], tasks: [] },
   }, [{ ...order, proxyPrintStatus: "缺货" }]);
   assert.match(compactMissing, /确认有货/);
+  assert.match(compactMissing, /First × 1[\s\S]*SKU：SKU-1[\s\S]*尺寸[\s\S]*10 cm[\s\S]*颜色[\s\S]*Gold[\s\S]*定制内容[\s\S]*Engrave: Alice\nDate: 2026/);
+  assert.match(compactMissing, /Second × 2[\s\S]*尺寸[\s\S]*20 cm[\s\S]*颜色[\s\S]*Silver[\s\S]*定制内容[\s\S]*未填写/);
+  assert.equal((compactMissing.match(/<button\b/g) || []).length, 1, "缺货紧凑列表只有人工确认按钮");
   assert.doesNotMatch(compactMissing, /data-action="order"|打印拣货单|打开仓库任务/);
   assert.match(live, /刷新物流单号[\s\S]*>发货<[\s\S]*打印拣货单/);
   assert.doesNotMatch(missing, /下载面单/);

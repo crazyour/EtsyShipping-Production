@@ -956,6 +956,11 @@ export class WorkspaceUI {
   proxyPrintOrders(rows) {
     if (!rows.length) return `<div class="proxy-print-empty">暂无${esc(this.query ? "符合搜索条件的" : "")}订单</div>`;
     const showActions = rows.some((order) => order.proxyPrintStatus === "有货");
+    const itemChecks = (item) => ({
+      color: itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]),
+      size: itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]),
+      customization: String(item.customization || "").trim() || "未填写",
+    });
     const entries = rows.map((order) => {
       const available = order.proxyPrintStatus === "有货";
       const type = order.proxyPrintType || "非库存货";
@@ -976,9 +981,10 @@ export class WorkspaceUI {
           btn("打印拣货单", "print-proxy-picking", order.id) + (task ? btn("打开仓库任务", "open-proxy-task", task.id) : "")
         : "";
       if (this.compactProxy) {
-        const items = orderItems(order).map((item) => {
+        const items = orderItems(order).map((item, index) => {
           const image = item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title)}">` : "";
-          return `<div class="compact-item">${image}<div>${esc(item.sku || item.platformSku || item.title || "商品")} × ${esc(item.quantity)}</div></div>`;
+          const { color, size, customization } = itemChecks(item);
+          return `<div class="compact-item">${image}<div class="compact-item-details"><strong>${esc(item.title || item.sku || item.platformSku || `商品 ${index + 1}`)} × ${esc(item.quantity)}</strong>${item.sku || item.platformSku ? `<small>SKU：${esc(item.sku || item.platformSku)}</small>` : ""}<dl><div><dt>尺寸</dt><dd>${esc(size)}</dd></div><div><dt>颜色</dt><dd>${esc(color)}</dd></div><div class="compact-item-customization"><dt>定制内容</dt><dd>${esc(customization)}</dd></div></dl></div></div>`;
         }).join("");
         return `<tr data-order="${esc(order.id)}">
           <td>${available ? `<button type="button" class="cell-link" data-action="order" data-id="${esc(order.id)}">${esc(order.externalId || order.number)}</button>` : `<strong>${esc(order.externalId || order.number)}</strong>`}
@@ -992,10 +998,8 @@ export class WorkspaceUI {
       const carrierRow = carrier
         ? `<div class="proxy-carrier-row">${carrier}<div class="proxy-print-order-actions">${officialActions}</div></div>` : "";
       const products = orderItems(order).map((item, index) => {
-        const color = itemVariationValue(item.variation, ["Primary Color", "Primary Colour", "Secondary Color", "Secondary Colour", "Color", "Colour", "Couleur", "颜色选择", "颜色"]);
-        const size = itemVariationValue(item.variation, ["Size", "Dimensions", "Dimension", "Diameter", "Width", "Height", "Length", "Taille", "尺寸", "大小", "直径", "宽度", "高度", "长度"]);
-        const customization = String(item.customization || "").trim();
-        return `<article class="proxy-print-product">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(item.title || `商品 ${index + 1}`)}</strong><small>SKU：${esc(item.sku || item.platformSku || "未填写")}</small><dl><div><dt>尺寸</dt><dd>${esc(size)}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div><dt>颜色</dt><dd>${esc(color)}</dd></div>${customization ? `<div class="proxy-print-customization"><dt>定制内容</dt><dd>${esc(customization)}</dd></div>` : ""}</dl></div></article>`;
+        const { color, size, customization } = itemChecks(item);
+        return `<article class="proxy-print-product">${item.imageFileId ? `<img class="product-thumb" data-image-file="${esc(item.imageFileId)}" alt="${esc(item.title || `商品 ${index + 1}`)}">` : '<div class="product-placeholder">暂无图片</div>'}<div><strong>${esc(item.title || `商品 ${index + 1}`)}</strong><small>SKU：${esc(item.sku || item.platformSku || "未填写")}</small><dl><div><dt>尺寸</dt><dd>${esc(size)}</dd></div><div><dt>数量</dt><dd>× ${esc(item.quantity)}</dd></div><div><dt>颜色</dt><dd>${esc(color)}</dd></div><div class="proxy-print-customization"><dt>定制内容</dt><dd>${esc(customization)}</dd></div></dl></div></article>`;
       }).join("");
       const printActions = warehouseActions
         ? `<div class="proxy-print-fulfillment"><div><strong>打印与仓库对接</strong><small>${task ? `${esc(task.id)} · ${esc(task.warehouse)} · ${esc(task.status)}` : "仓库任务尚未生成"}</small></div><div class="proxy-print-order-actions">${warehouseActions}</div></div>`
