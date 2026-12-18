@@ -64,6 +64,14 @@ test("available proxy-print cards expose item checks and direct print actions", 
   }, [{ ...order, proxyPrintStatus: "缺货" }]);
   assert.doesNotMatch(missing, /data-action="print-official"/);
   assert.doesNotMatch(missing, /刷新物流单号|>发货<|查看详情|打印拣货单|打开仓库任务/);
+  assert.match(missing, /data-action="toggle-proxy-stock"[^>]*>确认有货<\/button>/);
+  assert.equal((missing.match(/<button\b/g) || []).length, 1, "缺货卡片只有人工确认按钮");
+  assert.doesNotMatch(missing, /TS2612153223349|打印与仓库对接/);
+  const compactMissing = WorkspaceUI.prototype.proxyPrintOrders.call({
+    query: "", compactProxy: true, data: { shipments: [], tasks: [] },
+  }, [{ ...order, proxyPrintStatus: "缺货" }]);
+  assert.match(compactMissing, /确认有货/);
+  assert.doesNotMatch(compactMissing, /data-action="order"|打印拣货单|打开仓库任务/);
   assert.match(live, /刷新物流单号[\s\S]*>发货<[\s\S]*打印拣货单/);
   assert.doesNotMatch(missing, /下载面单/);
   assert.doesNotMatch(missing, /打印演练/);
@@ -88,6 +96,20 @@ test("代打单打开时自动重核旧版错分的正式库存订单", async ()
   await ui.autoRefreshProxyInventory();
   assert.equal(calls, 1);
   assert.equal(renders, 1);
+});
+
+test("缺货人工确认后定位到同类型有货分组", async () => {
+  const order = { id: "ORDER-1", proxyPrintType: "库存货", proxyPrintStatus: "缺货" };
+  let rendered = 0;
+  const ui = Object.assign(Object.create(WorkspaceUI.prototype), { ready: true,
+    store: { data: { orders: [order] }, async toggleProxyPrintStock() {
+      order.proxyPrintStatus = "有货";
+      return "有货";
+    } }, render() { rendered++; }, toast() {},
+  });
+  await ui.action("toggle-proxy-stock", order.id);
+  assert.equal(ui.proxyStockFilter, "库存货|有货");
+  assert.equal(rendered, 1);
 });
 
 test("泰嘉打印按钮取得官方文件后直接唤起浏览器打印", async () => {

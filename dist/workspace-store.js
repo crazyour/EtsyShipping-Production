@@ -295,7 +295,8 @@ function syncOrderDefaults(data) {
         data.shipments?.some((shipment) => shipment.id === order.proxyPrintShipmentId &&
           shipment.orderId === order.id && shipment.live && shipment.status !== "已取消")) {
       const manuallySet = order.proxyStockManual || data.audit?.some((entry) => entry.target === order.id &&
-        entry.action === "切换非库存货状态" && (!order.proxyPrintQueuedAt || entry.at >= order.proxyPrintQueuedAt));
+        ["切换非库存货状态", "人工确认代打单库存"].includes(entry.action) &&
+        (!order.proxyPrintQueuedAt || entry.at >= order.proxyPrintQueuedAt));
       if (!manuallySet) order.stockStatus = order.proxyPrintStatus = "缺货";
       order.proxyStockMode = "manual";
       order.proxyStockManual = Boolean(manuallySet);
@@ -1316,8 +1317,8 @@ export class WorkspaceStore {
   refreshProxyPrint() {
     return this.commit("刷新代打单", "缺货订单", (d) => {
       const orders = d.orders
-        .filter((order) => !order.archived && order.proxyPrintStatus === "缺货" &&
-          (proxyPrintTypeOf(d, order) === "库存货" || (!order.proxyStockManual && order.proxyStockMode !== "manual")))
+        .filter((order) => !order.archived && order.proxyPrintStatus === "缺货" && !order.proxyStockManual &&
+          (proxyPrintTypeOf(d, order) === "库存货" || order.proxyStockMode !== "manual"))
         .sort((a, b) => String(a.proxyPrintQueuedAt || "").localeCompare(String(b.proxyPrintQueuedAt || "")));
       let moved = 0, deducted = 0;
       for (const order of orders) {
@@ -1349,14 +1350,14 @@ export class WorkspaceStore {
     });
   }
   toggleProxyPrintStock(id) {
-    return this.commit("切换非库存货状态", id, (d) => {
+    return this.commit("人工确认代打单库存", id, (d) => {
       const order = d.orders.find((row) => row.id === id && !row.archived);
       if (!order || !STOCK_STATES.includes(order.proxyPrintStatus))
         throw new Error("代打单不存在或已经取消。");
-      if (order.proxyPrintType !== "非库存货")
-        throw new Error("库存货状态由系统核对，不能手动切换。");
       if (order.inventoryReservation)
         throw new Error("该订单已经占用库存，不能手动切换。");
+      if (order.proxyPrintStatus === "有货" && !order.proxyStockManual && order.proxyPrintType === "库存货")
+        throw new Error("系统已确认库存货有货，不能手动改为缺货。");
       order.proxyPrintStatus = order.proxyPrintStatus === "有货" ? "缺货" : "有货";
       order.proxyStockManual = true;
       order.stockStatus = order.proxyPrintStatus;

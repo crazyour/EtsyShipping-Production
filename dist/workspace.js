@@ -334,7 +334,9 @@ export class WorkspaceUI {
     this.root.addEventListener("dblclick", (e) => {
       if (e.target.closest("button, input, select, a")) return;
       const row = e.target.closest("[data-order]");
-      if (row) this.orderDetail(row.dataset.order);
+      if (row && (this.page !== "proxyPrint" ||
+          this.data.orders.find((order) => order.id === row.dataset.order)?.proxyPrintStatus !== "缺货"))
+        this.orderDetail(row.dataset.order);
     });
     this.root.addEventListener("change", (e) => this.change(e));
     this.root.addEventListener("input", (e) => {
@@ -958,15 +960,15 @@ export class WorkspaceUI {
       const type = order.proxyPrintType || "非库存货";
       const task = this.data.tasks.find((row) => row.orderId === order.id && row.status !== "已取消");
       const shipment = this.data.shipments.find((row) => row.orderId === order.id && row.status !== "已取消");
-      const carrier = liveSummary(shipment, this.data.presets);
+      const carrier = available ? liveSummary(shipment, this.data.presets) : "";
       const dispatch = shipment && order.status === "仓库处理中" ? btn("发货", "ship-order", shipment.id) : "";
       const officialActions = available && shipment?.live
         ? btn("刷新物流单号", "refresh-proxy-tracking", shipment.id) + dispatch +
           (shipment.live.provider === "takesend" ? "" : officialPrintButton(shipment, this.labelSizes, true)) : "";
-      const toggle = type === "非库存货"
-        ? `<button type="button" class="action-button proxy-stock-toggle" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} 标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}">标记为${order.proxyPrintStatus === "有货" ? "缺货" : "有货"}</button>`
+      const toggle = !available || type === "非库存货" || order.proxyStockManual
+        ? `<button type="button" class="action-button proxy-stock-toggle${available ? "" : " primary"}" data-action="toggle-proxy-stock" data-id="${esc(order.id)}" aria-label="将订单 ${esc(order.externalId || order.number)} ${available ? "改为缺货" : "确认有货"}">${available ? "改为缺货" : "确认有货"}</button>`
         : "";
-      const status = proxyPrintTypeTag(type) + stockTag(order.proxyPrintStatus) + tag(order.status);
+      const status = proxyPrintTypeTag(type) + stockTag(order.proxyPrintStatus) + (available ? tag(order.status) : "");
       const details = available ? btn("查看详情", "order", order.id) : "";
       const warehouseActions = available
         ? (shipment?.live ? "" : btn("打印演练标签", "print-proxy-label", order.id, true) + dispatch) +
@@ -978,11 +980,11 @@ export class WorkspaceUI {
           return `<div class="compact-item">${image}<div>${esc(item.sku || item.platformSku || item.title || "商品")} × ${esc(item.quantity)}</div></div>`;
         }).join("");
         return `<tr data-order="${esc(order.id)}">
-          <td><button type="button" class="cell-link" data-action="order" data-id="${esc(order.id)}">${esc(order.externalId || order.number)}</button>
+          <td>${available ? `<button type="button" class="cell-link" data-action="order" data-id="${esc(order.id)}">${esc(order.externalId || order.number)}</button>` : `<strong>${esc(order.externalId || order.number)}</strong>`}
             <small>${esc(order.store)}</small>${esc(order.recipient)}<br><b>${esc(destination(order))}</b></td>
           <td>${items}<small>${esc(order.currency)} ${esc(order.amount)}</small></td>
           <td>${date(shipment?.createdAt || order.proxyPrintQueuedAt)}<small>${order.deadline ? esc(order.deadline) + " 前发货" : ""}</small></td>
-          <td>${carrier || esc(shipment?.provider || "演练物流单")}</td>
+          <td>${carrier || (available ? esc(shipment?.provider || "演练物流单") : "待到货")}</td>
           <td><div class="compact-status">${status}${toggle}</div></td>
           ${showActions ? `<td><div class="compact-actions">${officialActions}${details}${warehouseActions}</div></td>` : ""}</tr>`;
       }
@@ -1019,13 +1021,11 @@ export class WorkspaceUI {
       const hasActiveStatus = this.proxyStockFilter.startsWith(`${type}|`);
       return `<div class="proxy-filter-group${hasActiveStatus ? " has-active-child" : ""}">${filterButton(type, type, typeRows.length, "proxy-type-filter")}<div class="proxy-substatus-list" aria-label="${esc(type)}的库存状态">${STOCK_STATES.map((state) => filterButton(state, `${type}|${state}`, typeRows.filter((order) => order.proxyPrintStatus === state).length, state === "有货" ? "stock-available" : "stock-missing", `${type}，${state}`)).join("")}</div></div>`;
     }).join("")}</aside>`;
-    const description = selectedType === "非库存货"
-      ? `${selectedStatus || "全部状态"} · 状态可在订单上手动切换`
-      : selectedType === "库存货"
-        ? `${selectedStatus || "全部状态"} · 状态由库存 SKU 和数量自动核对`
-        : "按库存 SKU 匹配结果显示库存货与非库存货";
+    const description = selectedStatus === "缺货"
+      ? "待到货 · 跟单核对后点击确认有货"
+      : selectedType === "库存货" ? "按整单 SKU 和数量核对库存" : "按库存 SKU 匹配结果显示库存货与非库存货";
     return this.heading("代打单", btn(this.compactProxy ? "图文卡片" : "紧凑列表", "toggle-proxy-layout") + btn("刷新代打单", "refresh-proxy-print", "", true)) +
-      `<div class="notice proxy-stock-rule">有完整 SKU 的订单按整单数量核对库存，充足时自动进入「库存货 · 有货」并预留库存；非库存货可手动切换有货／缺货。泰嘉面单请到「仓库任务」中打印。</div><div class="orders-layout proxy-print-layout">${filters}${this.panel(
+      `<div class="notice proxy-stock-rule">缺货列表用于跟单和催货，仅显示订单资料与「确认有货」；到货后可人工确认，再进行打印、仓库和发货操作。库存充足的订单自动进入「库存货 · 有货」。泰嘉面单请到「仓库任务」中打印。</div><div class="orders-layout proxy-print-layout">${filters}${this.panel(
         "代打单列表",
         this.toolbar(`<span class="muted" role="status" aria-live="polite">${esc(description)} · 共 ${rows.length} 笔</span>`) + this.proxyPrintOrders(rows),
       )}</div>`;
@@ -1529,7 +1529,8 @@ export class WorkspaceUI {
           });
           this.page = "proxyPrint";
           this.query = o.number;
-          this.proxyStockFilter = "非库存货|缺货";
+          this.proxyStockFilter = result.proxyPrintType && result.stockStatus
+            ? `${result.proxyPrintType}|${result.stockStatus}` : "";
           this.pageNumber = 1;
           try {
             await this.store.refresh();
@@ -2595,7 +2596,9 @@ export class WorkspaceUI {
         break;
       case "toggle-proxy-stock": {
         const status = await this.store.toggleProxyPrintStock(id);
-        this.toast(`已标记为${status}`);
+        const order = this.data.orders.find((row) => row.id === id);
+        if (order) this.proxyStockFilter = `${order.proxyPrintType}|${status}`;
+        this.toast(status === "有货" ? "已人工确认有货，可继续打印和发货" : "已改为缺货，等待跟单确认");
         this.render();
         break;
       }
@@ -2627,7 +2630,7 @@ export class WorkspaceUI {
       case "refresh-proxy-print":
         this.confirm(
           "刷新代打单",
-          "系统会重新核对缺货订单的全部 SKU 和数量；库存充足时转为有货并预留对应库存。仍不匹配库存的非库存货保持人工状态，已有货订单不会重复扣减。",
+          "系统会重新核对尚未人工确认的缺货订单；库存充足时转为有货并预留对应库存。人工确认的状态保持不变，已有货订单不会重复扣减。",
           async () => {
             const result = await this.store.refreshProxyPrint();
             this.toast(result.moved

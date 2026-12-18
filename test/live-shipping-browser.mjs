@@ -117,8 +117,8 @@ try {
     }
     await page.check('#workForm [type="checkbox"]');
     await page.getByRole("button", { name: "向" + name + "申请物流单号" }).click();
-    await page.locator('[data-action="toggle-proxy-stock"]').click();
-    await page.locator('[data-action="proxy-stock-filter"][data-id="非库存货|有货"]').click();
+    assert.equal(await page.locator('[data-action="proxy-stock-filter"][data-id="库存货|有货"]').getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator('[data-action="toggle-proxy-stock"]').count(), 0);
     await page.getByRole("button", { name: "打印" + name + "面单" }).first().waitFor();
     assert.equal(submitted.at(-1).provider, id);
     assert.equal("dutyType" in submitted.at(-1).values, id === "fourpx");
@@ -163,20 +163,21 @@ try {
     await page.waitForFunction((n) => window.printCount === n, count);
     await go("proxyPrint");
   };
-  assert.match(await card.innerText(), /非库存货[\s\S]*缺货[\s\S]*英国普货泡货18000[\s\S]*TS-TEST[\s\S]*承运商暂未返回/);
+  assert.match(await card.innerText(), /非库存货[\s\S]*缺货[\s\S]*Custom wall decor/);
+  assert.doesNotMatch(await card.innerText(), /TS-TEST|刷新物流单号|打印拣货单|打开仓库任务/);
   assert.equal(await card.locator(".proxy-stock-reason").count(), 0);
   await page.screenshot({ path: "test-output/live-proxy-print.png" });
   assert.equal(await card.getByRole("button", { name: "打印泰嘉面单" }).count(), 0);
   assert.equal(await page.locator('[data-action="proxy-stock-filter"][data-id="非库存货|缺货"]').getAttribute("aria-pressed"), "true");
   await card.locator('[data-action="toggle-proxy-stock"]').click();
   await page.locator('[data-action="proxy-stock-filter"][data-id="非库存货|有货"]').click();
-  await card.getByText("标记为缺货").waitFor();
+  await card.getByText("改为缺货").waitFor();
   assert.equal(await card.getByRole("button", { name: "打印泰嘉面单" }).count(), 0);
   await card.locator('[data-action="toggle-proxy-stock"]').click();
   await page.locator('[data-action="proxy-stock-filter"][data-id="非库存货|缺货"]').click();
   await printCustom(3);
   assert.ok(await page.evaluate(() => window.printedCanvas > 1000));
-  await card.getByText("TRACK-UPDATED", { exact: true }).waitFor();
+  assert.doesNotMatch(await card.innerText(), /TRACK-UPDATED/);
   assert.doesNotMatch(await card.innerText(), /刷新物流单号|查看详情|打印拣货单|打开仓库任务/);
   await page.getByRole("button", { name: "紧凑列表" }).click();
   assert.equal(await page.locator(".proxy-compact th").count(), 5);

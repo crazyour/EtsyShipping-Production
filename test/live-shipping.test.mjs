@@ -59,6 +59,9 @@ test("只有泰嘉明确成功并返回公司单号才确认正式下单", () =>
     { corpBillid: "CORP1", tracking: "TR1", customerNumber: "A" });
   assert.throws(() => parseTakesendCreated("<CreateOrderService><Ack>执行失败</Ack><Error>渠道错误</Error></CreateOrderService>", "A"), /未确认/);
   assert.throws(() => parseTakesendCreated('{"statusCode":"success","returnDatas":[]}', "A"), /未确认/);
+  const duplicate = "<CreateOrderService><CreateOrderServiceResponseArray><CreateOrderServiceResponse><Ack>执行失败</Ack><Error>重复的客户订单号有【ETSY-4245891506,】。</Error></CreateOrderServiceResponse></CreateOrderServiceResponseArray></CreateOrderService>";
+  assert.throws(() => parseTakesendCreated(duplicate, "ETSY-4245891506"), (error) =>
+    error.status === 409 && /先在泰嘉后台按该号核对/.test(error.message));
 });
 
 test("泰嘉 XML 转义用户输入，按文档解析面单与追踪号", () => {

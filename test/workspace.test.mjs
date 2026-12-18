@@ -195,12 +195,29 @@ test("proxy printing separates non-inventory goods and lets staff switch their s
   assert.equal(store.toggleProxyPrintStock(id), "缺货");
 
   store.saveCatalog("inventory", { sku: "MADE-TO-ORDER-SKU", quantity: 2 });
-  assert.deepEqual(store.refreshProxyPrint(), { checked: 1, moved: 1, deducted: 2 });
-  const refreshed = store.data.orders.find((row) => row.id === id);
-  assert.equal(refreshed.proxyPrintType, "库存货");
-  assert.equal(refreshed.proxyPrintStatus, "有货");
-  assert.throws(() => store.toggleProxyPrintStock(id), /库存货状态由系统核对/);
-  assert.equal(new WorkspaceStore(storage).data.orders.find((row) => row.id === id).proxyPrintType, "库存货");
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
+  assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, "缺货");
+  assert.equal(store.toggleProxyPrintStock(id), "有货");
+  assert.equal(store.data.inventory.find((row) => row.sku === "MADE-TO-ORDER-SKU").quantity, 2);
+  assert.equal(new WorkspaceStore(storage).data.orders.find((row) => row.id === id).proxyPrintStatus, "有货");
+});
+test("库存货缺货可人工确认到货，刷新不覆盖人工状态", () => {
+  const store = new WorkspaceStore(memory());
+  const inventory = store.data.inventory.find((row) => row.sku === "BM-01");
+  store.saveCatalog("inventory", { sku: inventory.sku, quantity: 1, imageFileId: inventory.imageFileId }, inventory.id);
+  const id = store.saveOrder({ ...order, externalId: "MANUAL-ARRIVAL" });
+  store.review(id, "BM-01");
+  const queued = store.createShipment(id, shipmentValues(store));
+  assert.equal(queued.proxyPrintType, "库存货");
+  assert.equal(queued.stockStatus, "缺货");
+  assert.equal(store.toggleProxyPrintStock(id), "有货");
+  assert.equal(store.data.inventory.find((row) => row.sku === "BM-01").quantity, 1);
+  assert.equal(store.data.orders.find((row) => row.id === id).inventoryReservation, undefined);
+  assert.equal(store.toggleProxyPrintStock(id), "缺货");
+  store.saveCatalog("inventory", { sku: inventory.sku, quantity: 2, imageFileId: inventory.imageFileId }, inventory.id);
+  assert.deepEqual(store.refreshProxyPrint(), { checked: 0, moved: 0, deducted: 0 });
+  assert.equal(store.data.orders.find((row) => row.id === id).proxyPrintStatus, "缺货");
+  assert.equal(store.toggleProxyPrintStock(id), "有货");
 });
 test("saved orders discard original PDFs while retaining extracted text and product images", () => {
   const storage = memory(), store = new WorkspaceStore(storage);
@@ -557,7 +574,7 @@ test("无库存 SKU 的正式单保持人工选择，纠正旧版自动有货", 
   delete row.proxyStockMode;
   row.proxyStockManual = false;
   row.stockStatus = row.proxyPrintStatus = "有货";
-  legacy.audit = legacy.audit.filter((entry) => entry.action !== "切换非库存货状态");
+  legacy.audit = legacy.audit.filter((entry) => !["切换非库存货状态", "人工确认代打单库存"].includes(entry.action));
   const old = memory(); old.value = JSON.stringify(legacy);
   const recovered = new WorkspaceStore(old);
   assert.equal(recovered.data.orders.find((o) => o.id === id).proxyPrintStatus, "缺货");
