@@ -2787,7 +2787,12 @@ export class WorkspaceUI {
       case "load-takesend-papers": {
         if (el) el.disabled = true;
         try {
-          const { papers } = await this.request(`/api/live-shipment?paperOptions=${encodeURIComponent(id)}`);
+          let papers;
+          try { ({ papers } = await this.request(`/api/live-shipment?paperOptions=${encodeURIComponent(id)}`)); }
+          catch (error) {
+            this.toast(`泰嘉模板列表暂不可用：${error.message}。仍可选择尺寸直接打印。`);
+            break;
+          }
           this.takesendPaperOptions ||= new Map();
           this.takesendPaperOptions.set(id, papers);
           for (const select of document.querySelectorAll("[data-label-size]")) {

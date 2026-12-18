@@ -397,7 +397,7 @@ test("泰嘉按所选渠道返回的纸张编码打印面单", async () => {
   }
 });
 
-test("泰嘉通用 LABEL 尺寸也可打印，并在确实缺少时列出实际模板", async () => {
+test("泰嘉通用 LABEL 尺寸可打印，模板列表缺失时仍尝试正式取面单", async () => {
   const old = process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
   process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = Buffer.alloc(32, 19).toString("base64");
   try {
@@ -429,7 +429,13 @@ test("泰嘉通用 LABEL 尺寸也可打印，并在确实缺少时列出实际�
     papers = [{ pagerCode: "A4", pagerName: "A4 纸" }];
     f.data.shipments.at(-1).channel = "ONLY-A4";
     f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
-    await assert.rejects(f.service.label("SHP-GENERIC", "100-100"), /可用模板：A4 纸（A4）/);
+    await f.service.label("SHP-GENERIC", "100-100");
+    assert.equal(requested.at(-1), "100-100", "渠道模板列表不全时仍调用泰嘉正式打印接口");
+    papers = [];
+    f.data.shipments.at(-1).channel = "NO-LIST";
+    f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
+    await f.service.label("SHP-GENERIC", "100-100");
+    assert.equal(requested.at(-1), "100-100", "列表接口报错时仍可向正式打印接口请求面单");
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
     else process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY = old;
@@ -866,6 +872,8 @@ test("泰嘉可连续选择短版、长版、短版，按所选尺寸调用模�
     ] });
     if (String(url).includes("getOrderPrintLabel")) {
       papers.push(/<paper>([^<]+)<\/paper>/.exec(new URLSearchParams(options.body).get("xml"))[1]);
+      if (shortOnly && papers.at(-1) === "100-150")
+        return new Response('<printlabel><Ack>false</Ack><Error>该渠道不支持此纸张</Error></printlabel>');
       return new Response('<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/test.pdf</printurl></printlabel>');
     }
     return new Response("%PDF-1.4\nfixture");
@@ -882,7 +890,8 @@ test("泰嘉可连续选择短版、长版、短版，按所选尺寸调用模�
   shortOnly = true;
   f.data.shipments[0].channel = "SHORT-ONLY";
   f.values.set(workspacePrefix() + ":data", JSON.stringify(f.data));
-  await assert.rejects(f.service.label("SHP-SIZE", "100-150"), /可用模板：E邮宝短（SQUARE）/);
+  await assert.rejects(f.service.label("SHP-SIZE", "100-150"), /面单/);
+  assert.equal(papers.at(-1), "100-150", "所选长版应实际提交给泰嘉判断");
   await f.service.label("SHP-SIZE", "100-100");
   assert.equal(papers.at(-1), "SQUARE");
 });
