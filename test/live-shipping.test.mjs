@@ -252,7 +252,7 @@ test("官方面单经服务端下载，且只能取泰嘉可信域名的 PDF", a
       if (String(url).includes("action=getOrderPrintLabel")) {
         const xml = new URLSearchParams(options.body).get("xml");
         assert.match(xml, /<corpbillid>CORP1<\/corpbillid>/);
-        assert.match(xml, /<paper>100-150<\/paper>/);
+        assert.match(xml, /<paper>100-100<\/paper>/);
         assert.match(xml, /<content>1<\/content>/);
         return new Response("<printlabel><Ack>true</Ack><printurl>http://k5.takesend.com:8180/printPdf/CORP1.pdf</printurl></printlabel>", { status: 200 });
       }
@@ -389,7 +389,7 @@ test("泰嘉按所选渠道返回的纸张编码打印面单", async () => {
       f.data.shipments.push({ id: `SHP-${channel}`, orderId: "ORD-LIVE", events: [], status: "待交运", weight: 100, fee: 0,
         channel, labelSettings: { paper: "100×150mm" }, live: { provider: "takesend", corpBillid: "CORP1" } });
       f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
-      assert.equal((await f.service.label(`SHP-${channel}`)).type, "application/pdf");
+      assert.equal((await f.service.label(`SHP-${channel}`, "100-150")).type, "application/pdf");
     }
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;
@@ -463,7 +463,7 @@ test("泰嘉拒绝长版时保留原始返回，不自动改选短版", async ()
       channel: "USEX6", labelSettings: { paper: "100×150mm" },
       live: { provider: "takesend", corpBillid: "CORP1" } });
     f.values.set(`${workspacePrefix()}:data`, JSON.stringify(f.data));
-    await assert.rejects(f.service.label("SHP-PAPER"), (error) => error.carrierResponse === rejection);
+    await assert.rejects(f.service.label("SHP-PAPER", "100-150"), (error) => error.carrierResponse === rejection);
     assert.deepEqual(papers, ["100-150"]);
   } finally {
     if (old === undefined) delete process.env.LOGISTICS_CONFIG_ENCRYPTION_KEY;

@@ -1,4 +1,5 @@
 import { freightAmount, orderProfit, profitInputs, yuan } from "./order-profit.js";
+import { currentFreightPeriod, storeFreightReport, storeFreightCsvRows } from "./store-freight.js";
 import { sumAmounts, lastMileNumber, numberSyncStage, liveProvider, liveNames, liveName, liveBillName, presetProviderName } from "./live-providers.js";
 import {
   WorkspaceStore,
@@ -215,7 +216,8 @@ function liveSummary(shipment, presets = [], orderCard = false) {
     </div>`;
 }
 function selectedLabelSize(shipment, choices) {
-  return choices?.get(shipment.id) || (shipment.labelSettings?.paper === "100×100mm" ? "100-100" : "100-150");
+  return choices?.get(shipment.id) || (shipment.live?.provider === "takesend" ? "100-100"
+    : shipment.labelSettings?.paper === "100×100mm" ? "100-100" : "100-150");
 }
 export function takesendShortOnlyPaperError(raw) {
   const response = String(raw || "");
@@ -313,6 +315,10 @@ export class WorkspaceUI {
     this.query = "";
     this.filter = "";
     this.storeFilter = "";
+    this.freightStoreName = "";
+    this.freightPeriodMode = "month";
+    this.freightPeriodMonth = currentFreightPeriod("month");
+    this.freightPeriodWeek = currentFreightPeriod("week");
     this.countryFilter = "";
     this.craftFilter = "";
     this.proxyStockFilter = "";
@@ -353,6 +359,14 @@ export class WorkspaceUI {
         const input = this.root.querySelector("#workspaceSearch");
         input.focus();
         input.setSelectionRange(start, start);
+      }
+      if (e.target.id === "freightStoreName") {
+        const start = e.target.selectionStart;
+        this.freightStoreName = e.target.value;
+        this.render();
+        const input = this.root.querySelector("#freightStoreName");
+        input?.focus({ preventScroll: true });
+        input?.setSelectionRange(start, start);
       }
     });
     this.dialog = document.querySelector("#workDialog");
@@ -1909,6 +1923,37 @@ export class WorkspaceUI {
       if (this.active && this.page === "returns" && !this.returnHistory) this.renderKeepingSearch();
     }
   }
+  storeFreightSettlement() {
+    const mode = this.freightPeriodMode || "month";
+    const period = mode === "week" ? this.freightPeriodWeek || currentFreightPeriod("week")
+      : this.freightPeriodMonth || currentFreightPeriod("month");
+    const report = storeFreightReport(this.data.orders, this.data.shipments, this.freightStoreName || "", mode, period);
+    const totals = report.amounts.map((amount) =>
+      `<strong>${esc(amount.currency)} ${esc(amount.total)}</strong>`).join("　");
+    const rows = report.rows.map((row) => `<tr data-freight-shipment="${esc(row.shipment.id)}">
+      <td>${esc(row.createdAt)}<small>${esc(row.order.store)}</small><button type="button" class="cell-link" data-action="order" data-id="${esc(row.order.id)}">${esc(row.order.externalId || row.order.number)}</button></td>
+      <td>${esc(row.shipment.provider || liveName(row.shipment))} · ${esc(row.shipment.channel || "")}
+        <small>${esc(row.shipment.live.corpBillid || "未返回公司单号")}</small></td>
+      <td>${row.billed ? `${esc(row.currency)} ${esc(row.freight || "—")}` : "—"}</td>
+      <td>${row.billed ? esc(row.extra || "—") : "—"}</td>
+      <td>${row.billed ? `<strong>${esc(row.currency)} ${esc(row.total)}</strong>` : "—"}</td>
+      <td>${esc(row.status)}${row.bill?.checkedAt ? `<small>账单获取 ${date(row.bill.checkedAt)}</small>` : ""}
+        ${!row.billed && row.shipment.live.provider !== "jiehang" ? btn("同步运费", "sync-shipment", row.shipment.id) : ""}</td></tr>`);
+    return this.panel("店铺代垫运费对账",
+      `<div class="freight-settlement-controls">
+        <label>店铺名称<input id="freightStoreName" type="text" value="${esc(this.freightStoreName || "")}" placeholder="输入完整店铺名" autocomplete="off" maxlength="120"></label>
+        <label>统计周期<select id="freightPeriodMode">${options([["week", "按周"], ["month", "按月"]], mode)}</select></label>
+        <label>${mode === "week" ? "选择周" : "选择月份"}<input id="freightPeriodValue" type="${mode}" value="${esc(period)}"></label>
+      </div>
+      <div class="freight-settlement-summary"><span>按物流单申请日期：${esc(report.label)} · ${report.rows.length} 笔 · 已出账 ${report.billed} 笔 · 待补 ${report.pending} 笔</span>
+        <span>已确认应收 ${totals || "—"}</span></div>
+      <div class="freight-settlement-table">${report.store
+        ? report.rows.length ? table(["申请日期 / 订单", "物流商 / 公司单号", "运费", "其他费用", "应收（账单合计）", "账单状态"], rows)
+          : empty("本期没有匹配的物流单", "请核对完整店铺名和统计周期。")
+        : empty("输入店铺名开始对账", "按完整店铺名精确匹配，避免合并其他店铺费用。")}</div>
+      <p class="profit-note">应收按物流商返回的费用合计计算，包含运费和其他费用，不加价；未出账的物流单暂不计入应收。不同账单币种分别合计，不自动换汇。可导出明细给业务员核对。</p>`,
+      report.store && report.rows.length ? btn("导出本期对账 CSV", "export-store-freight") : "");
+  }
   profits() {
     const reference = this.referenceRates;
     const byOrder = new Map();
@@ -1947,6 +1992,7 @@ export class WorkspaceUI {
     }
     const fx = [reference && `欧洲央行参考汇率 × 95% 预估结汇 · ${esc(reference.date)}`, this.rateError || (!reference && "正在读取参考汇率…")].filter(Boolean).join(" · ");
     return this.heading("订单利润", btn("人工回填记录", "return-history")) +
+      this.storeFreightSettlement() +
       this.panel("逐单核算", this.toolbar(`<div class="profit-rate">${fx} ${btn("更新汇率", "refresh-rates")}</div>`,
         "搜索订单号、店铺、顾客姓名、地址或物流单号") +
         `<div class="profit-summary"><span>当前筛选 ${rows.length} 笔　已核算 ${count} 笔　待补全 ${rows.length - count} 笔</span>
@@ -2362,6 +2408,17 @@ export class WorkspaceUI {
         this.storeFilter = input.value;
         this.pageNumber = 1;
         this.render();
+      }
+      if (input.id === "freightPeriodMode") {
+        this.freightPeriodMode = input.value === "week" ? "week" : "month";
+        this.render();
+        return;
+      }
+      if (input.id === "freightPeriodValue") {
+        if (this.freightPeriodMode === "week") this.freightPeriodWeek = input.value;
+        else this.freightPeriodMonth = input.value;
+        this.render();
+        return;
       }
       if (input.id === "countryFilter") {
         this.countryFilter = input.value;
@@ -2909,6 +2966,16 @@ export class WorkspaceUI {
         const rows = freightRows(this.trackingRows(), this.data.orders);
         if (!rows.length) throw new Error("当前筛选下没有可核算的正式物流单。");
         download("运费核算.csv", csvEncode(rows, Object.keys(rows[0])), "text/csv;charset=utf-8");
+        break;
+      }
+      case "export-store-freight": {
+        const mode = this.freightPeriodMode || "month";
+        const period = mode === "week" ? this.freightPeriodWeek : this.freightPeriodMonth;
+        const report = storeFreightReport(this.data.orders, this.data.shipments, this.freightStoreName, mode, period);
+        if (!report.store || !report.rows.length) throw new Error("请输入完整店铺名并选择有物流单的周期。");
+        const rows = storeFreightCsvRows(report);
+        const name = report.store.replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 60);
+        download(`店铺运费对账-${name}-${period}.csv`, csvEncode(rows, Object.keys(rows[0])), "text/csv;charset=utf-8");
         break;
       }
       case "sync-shipment-details":

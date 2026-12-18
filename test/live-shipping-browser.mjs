@@ -207,12 +207,12 @@ try {
   assert.equal(labels, 4, "换号后重新下载，随后打印复用这份面单");
   await printCustom(5);
   assert.equal(labels, 4, "连续重打不再请求物流商");
-  assert.match(await page.evaluate(() => window.printedPaper), /official-paper-tall/);
+  assert.match(await page.evaluate(() => window.printedPaper), /official-paper-square/);
   await printCustom(6, "100-100");
-  assert.equal(labels, 5, "短版单独获取，不使用长版文件");
+  assert.equal(labels, 4, "默认短版可复用已经取得的官方文件");
   assert.match(await page.evaluate(() => window.printedPaper), /official-paper-square/);
   await printCustom(7, "100-150");
-  assert.equal(labels, 5, "切回长版只使用长版缓存");
+  assert.equal(labels, 5, "手动选择长版时单独获取官方文件");
   assert.match(await page.evaluate(() => window.printedPaper), /official-paper-tall/);
   await printCustom(8, "100-100", true);
   assert.match(await page.evaluate(() => window.printedPaper), /official-paper-square/);
