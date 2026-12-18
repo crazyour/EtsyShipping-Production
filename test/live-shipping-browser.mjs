@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { sharedFixture, routeWorkspace, exampleOrder } from "./shared-fixture.mjs";
 import { emptyWorkspace } from "../dist/workspace-sharing.js";
 import { workspacePrefix } from "../lib/shared-workspace.mjs";
+import { currentFreightPeriod } from "../dist/store-freight.js";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
 try {
@@ -296,6 +297,25 @@ try {
   assert.equal(afterDispatch.returns.filter((r) => r.shipmentId === customShipment).length, 1);
   await page.screenshot({ path: "test-output/dispatch-order.png" });
   await go("returns");
+  const billedDate = afterDispatch.shipments.find((shipment) => shipment.id === customShipment).createdAt;
+  await page.fill("#freightStoreName", "Test");
+  assert.equal(await page.locator(".freight-settlement-table tbody tr").count(), 0, "店铺名不会模糊合并");
+  await page.fill("#freightStoreName", "Test Shop");
+  await page.fill("#freightPeriodValue", billedDate.slice(0, 7));
+  assert.match(await page.locator(".freight-settlement-summary").innerText(), /CNY 31\.59/);
+  assert.match(await page.locator(`.freight-settlement-table tr[data-freight-shipment="${customShipment}"]`).innerText(), /28\.39[\s\S]*3\.20[\s\S]*31\.59/);
+  await page.screenshot({ path: "test-output/store-freight-settlement.png" });
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ path: "test-output/store-freight-mobile.png" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const [storeFreight] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", { name: "导出本期对账 CSV" }).click(),
+  ]);
+  assert.match(await readFile(await storeFreight.path(), "utf8"), /Test Shop[\s\S]*"28\.39","3\.20","31\.59"/);
+  await page.selectOption("#freightPeriodMode", "week");
+  await page.fill("#freightPeriodValue", currentFreightPeriod("week", new Date(billedDate)));
+  assert.match(await page.locator(".freight-settlement-summary").innerText(), /CNY 31\.59/);
   const profitRow = page.locator('[data-profit-order="ORD-CUSTOM"]');
   await profitRow.getByText("¥59.85", { exact: true }).waitFor();
   await page.waitForFunction(() => !document.querySelector("#workDialog[open]"));

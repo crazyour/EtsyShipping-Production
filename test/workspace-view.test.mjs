@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { freightSummary, freightRows, shippingAddress, destinationWarning, customsDeclarationDetails, itemVariationValue, pickingOrderHeader, takesendShortOnlyPaperError, WorkspaceUI } from "../dist/workspace.js";
+import { freightSummary, freightRows, shippingAddress, destinationWarning, customsDeclarationDetails, itemVariationValue, pickingOrderHeader, selectedLabelSize, takesendShortOnlyPaperError, WorkspaceUI } from "../dist/workspace.js";
+
+test("泰嘉面单默认短版，仍可按单手动选择长版", () => {
+  const shipment = { id: "SHP", live: { provider: "takesend" }, labelSettings: { paper: "100×150mm" } };
+  assert.equal(selectedLabelSize(shipment), "100-100");
+  assert.equal(selectedLabelSize(shipment, new Map([["SHP", "100-150"]])), "100-150");
+});
 
 test("泰嘉明确只支持短版时提示渠道限制并预选可用模板", async () => {
   const raw = '<?xml version="1.0"?><printlabel><Ack>false</Ack><Errror>打印标签异常：只支持【LABEL(100*100),A4】纸张</Errror></printlabel>';

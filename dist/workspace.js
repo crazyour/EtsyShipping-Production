@@ -215,7 +215,7 @@ function liveSummary(shipment, presets = [], orderCard = false) {
     ${shipment.carrierSync?.bill ? `<div>运费：${esc(billLabel(shipment))}</div>` : ""}
     </div>`;
 }
-function selectedLabelSize(shipment, choices) {
+export function selectedLabelSize(shipment, choices) {
   return choices?.get(shipment.id) || (shipment.live?.provider === "takesend" ? "100-100"
     : shipment.labelSettings?.paper === "100×100mm" ? "100-100" : "100-150");
 }
@@ -1945,7 +1945,7 @@ export class WorkspaceUI {
         <label>统计周期<select id="freightPeriodMode">${options([["week", "按周"], ["month", "按月"]], mode)}</select></label>
         <label>${mode === "week" ? "选择周" : "选择月份"}<input id="freightPeriodValue" type="${mode}" value="${esc(period)}"></label>
       </div>
-      <div class="freight-settlement-summary"><span>按物流单申请日期：${esc(report.label)} · ${report.rows.length} 笔 · 已出账 ${report.billed} 笔 · 待补 ${report.pending} 笔</span>
+      <div class="freight-settlement-summary"><span>按物流单申请日期（日本时间）：${esc(report.label)} · ${report.rows.length} 笔 · 已出账 ${report.billed} 笔 · 待补 ${report.pending} 笔</span>
         <span>已确认应收 ${totals || "—"}</span></div>
       <div class="freight-settlement-table">${report.store
         ? report.rows.length ? table(["申请日期 / 订单", "物流商 / 公司单号", "运费", "其他费用", "应收（账单合计）", "账单状态"], rows)

@@ -5,9 +5,18 @@ const amountPattern = /^-?\d{1,12}(?:\.\d{1,6})?$/;
 const day = (date) => date.toISOString().slice(0, 10);
 const addDays = (date, count) => new Date(date.getTime() + count * 86_400_000);
 const storeKey = (name) => String(name || "").trim().toLocaleLowerCase();
+const tokyoDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit",
+});
+function tokyoDay(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  const parts = Object.fromEntries(tokyoDate.formatToParts(date).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
 
 export function currentFreightPeriod(mode, today = new Date()) {
-  const date = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()));
+  const date = new Date(`${tokyoDay(today)}T00:00:00Z`);
   if (mode === "month") return day(date).slice(0, 7);
   const thursday = addDays(date, 4 - (date.getUTCDay() || 7));
   const year = thursday.getUTCFullYear();
@@ -46,7 +55,7 @@ export function storeFreightReport(orders, shipments, store, mode, value) {
     const order = byOrder.get(shipment.orderId);
     if (!exactStore || !order || storeKey(order.store) !== exactStore ||
         !shipment.live || shipment.status === "已取消") continue;
-    const createdAt = String(shipment.createdAt || shipment.events?.[0]?.at || "").slice(0, 10);
+    const createdAt = tokyoDay(shipment.createdAt || shipment.events?.[0]?.at);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(createdAt) || createdAt < range.start || createdAt >= range.end) continue;
     const bill = shipment.carrierSync?.bill;
     const currency = bill?.currency === "RMB" ? "CNY" : bill?.currency;

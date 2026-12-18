@@ -5,6 +5,7 @@ import { WorkspaceUI } from "../dist/workspace.js";
 
 test("weekly and monthly freight periods include ISO year boundaries", () => {
   assert.equal(currentFreightPeriod("week", new Date(2027, 0, 1)), "2026-W53");
+  assert.equal(currentFreightPeriod("month", new Date("2026-12-31T23:30:00Z")), "2027-01");
   assert.deepEqual(freightPeriodRange("week", "2026-W53"), {
     start: "2026-12-28", end: "2027-01-04", label: "2026-12-28 至 2027-01-03",
   });
@@ -12,6 +13,12 @@ test("weekly and monthly freight periods include ISO year boundaries", () => {
     start: "2026-12-01", end: "2027-01-01", label: "2026 年 12 月",
   });
   assert.equal(freightPeriodRange("week", "2026-W54"), null);
+  const midnight = storeFreightReport(
+    [{ id: "O", store: "Shop" }],
+    [{ id: "S", orderId: "O", createdAt: "2026-12-31T23:30:00Z", live: { provider: "takesend" } }],
+    "Shop", "month", "2027-01",
+  );
+  assert.equal(midnight.rows[0].createdAt, "2027-01-01");
 });
 
 test("store freight report uses exact shop, shipment date and actual carrier bill total", () => {
